@@ -148,6 +148,7 @@ muse_hatch_ev_t muse_hatch_turn_event(char *p,size_t n) {
 }
 bool muse_hatch_turn_caption(size_t x,char *p,size_t n) { (void)x;(void)p;(void)n;return false; }
 size_t muse_hatch_turn_read(int16_t *p,size_t n,int ms) { (void)p;(void)n;(void)ms;return 0; }
+bool muse_hatch_turn_audible(void) { return false; }
 
 #if CONFIG_MUSE_REALTIME_VOICE
 static int pending_at_ready = -1;

@@ -16,6 +16,7 @@
 
 #if CONFIG_BT_NIMBLE_ENABLED && CONFIG_BT_NIMBLE_ROLE_CENTRAL && CONFIG_BT_NIMBLE_GATT_CLIENT
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -90,7 +91,9 @@ static volatile bool s_pairing;     /* first time: any HID device, log in detail
 static volatile bool s_have_target;
 static volatile bool s_scanning;    /* link_task's own scan is running (not presence's) */
 static volatile uint32_t s_gen;     /* bumped by every command that changes what's wanted */
-static ble_addr_t s_target;
+static ble_addr_t s_target;         /* the saved keypad (only "ready" in pairing changes it) */
+static ble_addr_t s_pair_addr;      /* pairing: the candidate, kept apart until it's ready */
+static volatile bool s_pair_have;   /* pairing: s_pair_addr is set (pair=, or heard) */
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static const char *s_where = "off";
 
@@ -103,7 +106,7 @@ static uint8_t s_map[512];
 static int s_map_len;
 static uint8_t s_prev[8];           /* the last keyboard report, whichever handle sent it */
 static volatile bool s_ready;       /* encrypted, bonded and subscribed: input is taken */
-static volatile bool s_lost;        /* a key edge didn't fit the queue: key_task lets go of all */
+static atomic_bool s_lost;          /* a key edge didn't fit the queue: key_task lets go of all */
 
 /* The phone link's pairing rules, while ours are in. */
 static bool s_sm_swapped;
@@ -122,6 +125,7 @@ static bool parse_addr(const char *s, ble_addr_t *a)
 {
     unsigned b[6];
     char tail;
+    memset(a, 0, sizeof(*a));
     if (sscanf(s, "%x:%x:%x:%x:%x:%x%c", &b[5], &b[4], &b[3], &b[2], &b[1], &b[0], &tail) != 6) {
         return false;
     }
@@ -262,7 +266,7 @@ static int scan_event(struct ble_gap_event *ev, void *arg)
         if (s_scan_only) {
             match = hid;
         } else if (s_pairing) {   /* a pair= address doesn't say its type */
-            match = s_have_target ? !memcmp(ev->disc.addr.val, s_target.val, 6) : hid;
+            match = s_pair_have ? !memcmp(ev->disc.addr.val, s_pair_addr.val, 6) : hid;
         } else {
             match = is_target(&ev->disc.addr);
         }
@@ -276,8 +280,12 @@ static int scan_event(struct ble_gap_event *ev, void *arg)
                      ev->disc.rssi, ev->disc.event_type, hid, name);
         }
         if (!s_scan_only && !(xEventGroupGetBits(s_ev) & EV_FOUND)) {
-            s_target = ev->disc.addr;
-            s_have_target = true;
+            if (s_pairing) {
+                s_pair_addr = ev->disc.addr;   /* the saved keypad stays as it is */
+                s_pair_have = true;
+            } else {
+                s_target = ev->disc.addr;      /* the saved keypad, its address type as heard */
+            }
             xEventGroupSetBits(s_ev, EV_FOUND | EV_SCAN_DONE);
             ble_gap_disc_cancel();
         }
@@ -455,6 +463,12 @@ static void next_op(void)
             s_where = "connected";
             ESP_LOGI(TAG, "ready");
             if (s_pairing) {
+                /* The new keypad replaces the saved one (and its bond). */
+                if (s_have_target && memcmp(&s_target, &s_pair_addr, sizeof(s_target)) != 0) {
+                    ble_store_util_delete_peer(&s_target);
+                }
+                s_target = s_pair_addr;
+                s_have_target = true;
                 s_pairing = false;
                 save();   /* from now on it connects by itself */
                 ESP_LOGI(TAG, "keypad saved");
@@ -515,7 +529,8 @@ static int on_chr(uint16_t conn, const struct ble_gatt_error *err, const struct 
     }
     int rc = ble_gattc_disc_all_dscs(conn, s_svc_start, s_svc_end, on_dsc, NULL);
     if (rc != 0) {
-        ESP_LOGW(TAG, "descriptor discovery rc=%d", rc);
+        ESP_LOGW(TAG, "descriptor discovery rc=%d: disconnecting", rc);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     return 0;
 }
@@ -530,14 +545,16 @@ static int on_svc(uint16_t conn, const struct ble_gatt_error *err, const struct 
         return 0;
     }
     if (!s_svc_start) {
-        ESP_LOGW(TAG, "no HID service (status %d)", err->status);
+        ESP_LOGW(TAG, "no HID service (status %d): disconnecting", err->status);
         s_where = "no HID service";
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
         return 0;
     }
     s_nchrs = 0;
     int rc = ble_gattc_disc_all_chrs(conn, s_svc_start, s_svc_end, on_chr, NULL);
     if (rc != 0) {
-        ESP_LOGW(TAG, "characteristic discovery rc=%d", rc);
+        ESP_LOGW(TAG, "characteristic discovery rc=%d: disconnecting", rc);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     return 0;
 }
@@ -549,7 +566,8 @@ static void discover(uint16_t conn)
     ble_uuid16_t hid = BLE_UUID16_INIT(UUID_HID);
     int rc = ble_gattc_disc_svc_by_uuid(conn, &hid.u, on_svc, NULL);
     if (rc != 0) {
-        ESP_LOGW(TAG, "service discovery rc=%d", rc);
+        ESP_LOGW(TAG, "service discovery rc=%d: disconnecting", rc);
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
 }
 
@@ -557,10 +575,13 @@ static void discover(uint16_t conn)
 
 static void post_key(uint8_t k, bool down)
 {
+    if (k != KEY_MAIN && k != KEY_A && k != KEY_B) {
+        return;   /* only our three keys go to key_task */
+    }
     uint8_t e = (k & 0x7F) | (down ? 0x80 : 0);
     if (xQueueSend(s_keys, &e, 0) != pdTRUE) {
         ESP_LOGW(TAG, "key queue full: letting go of every key");
-        s_lost = true;   /* a lost release would leave talk held on */
+        atomic_store(&s_lost, true);   /* a lost release would leave talk held on */
     }
 }
 
@@ -639,7 +660,8 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
         return 0;
     case BLE_GAP_EVENT_ENC_CHANGE: {
         struct ble_gap_conn_desc d;
-        bool bonded = ble_gap_conn_find(ev->enc_change.conn_handle, &d) == 0 && d.sec_state.bonded;
+        bool bonded = ble_gap_conn_find(ev->enc_change.conn_handle, &d) == 0 && d.sec_state.encrypted &&
+                      d.sec_state.bonded;
         ESP_LOGI(TAG, "encryption status=%d bonded=%d", ev->enc_change.status, bonded);
         sm_restore();
         if (ev->enc_change.status == 0 && !bonded) {
@@ -658,7 +680,9 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
         return 0;
     }
     case BLE_GAP_EVENT_PASSKEY_ACTION:
-        ESP_LOGW(TAG, "the keypad asks for a passkey (action %d): not supported", ev->passkey.params.action);
+        ESP_LOGW(TAG, "the keypad asks for a passkey (action %d): not supported, disconnecting",
+                 ev->passkey.params.action);
+        ble_gap_terminate(ev->passkey.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         return 0;
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
         /* Something at the bonded keypad's address wants to pair afresh.
@@ -666,6 +690,7 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
          * could be another device taking the keypad's place. */
         if (!s_pairing) {
             ESP_LOGW(TAG, "asked to pair again outside pairing mode: refused (keys.forget, then keys.pair)");
+            ble_gap_terminate(ev->repeat_pairing.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return BLE_GAP_REPEAT_PAIRING_IGNORE;
         }
         struct ble_gap_conn_desc d;
@@ -714,17 +739,17 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
     }
 }
 
-static bool connect_target(void)
+static bool connect_to(const ble_addr_t *addr)
 {
     char a[18];
-    addr_str(&s_target, a);
+    addr_str(addr, a);
     ESP_LOGI(TAG, "connecting to %s", a);
     s_where = "connecting";
     xEventGroupClearBits(s_ev, EV_CONNECTED | EV_CONN_FAIL | EV_GONE);
     muse_presence_pause(true);
     int rc;
     for (int tries = 0;; tries++) {
-        rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, &s_target, CONNECT_MS, NULL, conn_event, NULL);
+        rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, addr, CONNECT_MS, NULL, conn_event, NULL);
         if ((rc != BLE_HS_EBUSY && rc != BLE_HS_EALREADY) || tries >= 30) {
             break;
         }
@@ -747,7 +772,7 @@ static bool connect_target(void)
 static void back_to_saved(const char *where)
 {
     bool on;
-    s_have_target = load(&on);
+    s_have_target = load(&on);   /* the saved keypad, untouched by the pairing */
     s_want = s_have_target && on;
     s_pairing = false;
     s_where = where;
@@ -775,7 +800,7 @@ static void link_task(void *arg)
             uint32_t gen = s_gen;
             s_where = "looking for a keypad";
             ESP_LOGI(TAG, "looking for %s (put the keypad in pairing mode)",
-                     s_have_target ? "that address" : "a keyboard");
+                     s_pair_have ? "that address" : "a keyboard");
             if (!scan(FIND_MS)) {
                 if (gen == s_gen) {   /* not stopped or restarted meanwhile */
                     ESP_LOGW(TAG, "not heard");
@@ -783,7 +808,7 @@ static void link_task(void *arg)
                 }
                 continue;
             }
-            if (gen != s_gen || !s_want || !connect_target()) {
+            if (gen != s_gen || !s_want || !connect_to(&s_pair_addr)) {
                 if (gen == s_gen) {
                     back_to_saved("couldn't connect");
                 }
@@ -795,7 +820,6 @@ static void link_task(void *arg)
                 ESP_LOGW(TAG, "pairing didn't finish; keys.pair to try again");
                 back_to_saved("pairing didn't finish");
             }
-            s_pairing = false;
             continue;
         }
         /* Reconnecting to the saved keypad: only at home (the keypad is
@@ -821,7 +845,10 @@ static void link_task(void *arg)
         }
         if (found && s_want) {
             heard_us = esp_timer_get_time();
-            if (connect_target()) {
+            if (s_pairing || !s_want) {
+                continue;   /* keys.pair or keys=0 came meanwhile */
+            }
+            if (connect_to(&s_target)) {
                 xEventGroupWaitBits(s_ev, EV_GONE, pdTRUE, pdFALSE, portMAX_DELAY);
                 heard_us = esp_timer_get_time();
             } else {
@@ -857,20 +884,19 @@ static void key_task(void *arg)
     } k[3] = {0};
     static const uint8_t codes[3] = {KEY_MAIN, KEY_A, KEY_B};
     for (;;) {
+        if (atomic_exchange(&s_lost, false)) {
+            /* Edges were lost (queue full): forget what's queued and every
+             * key held, firing no tap; only a talk already going is ended. */
+            xQueueReset(s_keys);
+            if (k[0].down && k[0].acted && !k[0].swallow) {
+                muse_input_touch_talk(false);
+            }
+            for (int i = 0; i < 3; i++) {
+                k[i].down = false;
+            }
+        }
         uint8_t e;
         bool got = xQueueReceive(s_keys, &e, pdMS_TO_TICKS(20)) == pdTRUE;
-        if (!got && s_lost) {
-            /* Edges were lost (queue full): the queue is drained now, so let
-             * go of every key held, through the usual release path. */
-            s_lost = false;
-            for (int i = 0; i < 3; i++) {
-                if (k[i].down) {
-                    uint8_t up = codes[i];
-                    xQueueSend(s_keys, &up, 0);
-                }
-            }
-            continue;
-        }
         int64_t now = esp_timer_get_time();
         if (got) {
             int i = 0;
@@ -963,17 +989,36 @@ static void stop_link(void)
 
 static bool start(void)
 {
-    if (!s_ev) {
-        s_ev = xEventGroupCreate();
-        s_keys = xQueueCreate(16, sizeof(uint8_t));
-        if (!s_ev || !s_keys) {
-            return false;
+    static bool failed;   /* tried once and couldn't: no keypad this boot */
+    if (failed) {
+        return false;
+    }
+    if (s_ev) {
+        return true;
+    }
+    /* Both tasks use s_ev and s_keys: made first, and s_ev (what says it's
+     * started) published only once the tasks are there too. */
+    EventGroupHandle_t ev = xEventGroupCreate();
+    QueueHandle_t keys = xQueueCreate(16, sizeof(uint8_t));
+    if (!ev || !keys) {
+        if (ev) {
+            vEventGroupDelete(ev);
         }
-        if (xTaskCreate(key_task, "keypad", 3072, NULL, 5, NULL) != pdPASS ||
-            xTaskCreate(link_task, "keys", 4096, NULL, 3, &s_task) != pdPASS) {
-            ESP_LOGE(TAG, "no task");
-            return false;
+        if (keys) {
+            vQueueDelete(keys);
         }
+        failed = true;
+        ESP_LOGE(TAG, "no memory: the keypad stays off this boot");
+        return false;
+    }
+    s_keys = keys;
+    s_ev = ev;
+    if (xTaskCreate(key_task, "keypad", 3072, NULL, 5, NULL) != pdPASS ||
+        xTaskCreate(link_task, "keys", 4096, NULL, 3, &s_task) != pdPASS) {
+        /* A task that did start keeps using s_ev and s_keys: left as they are. */
+        failed = true;
+        ESP_LOGE(TAG, "no task: the keypad stays off this boot");
+        return false;
     }
     return true;
 }
@@ -1008,7 +1053,7 @@ const char *muse_hidkey_command(const char *sub, const char *v)
         return "ok: scanning 10 s";
     }
     if (!strcmp(sub, ".pair")) {
-        if (s_pairing || s_conn != BLE_HS_CONN_HANDLE_NONE) {
+        if (s_pairing || s_scan_only || s_conn != BLE_HS_CONN_HANDLE_NONE) {
             return "error: busy (keys=0 first)";
         }
         ble_addr_t a;
@@ -1018,12 +1063,12 @@ const char *muse_hidkey_command(const char *sub, const char *v)
         if (!start()) {
             return "error: no memory";
         }
-        s_have_target = false;
+        stop_link();   /* a reconnect's own scan or connect ends first */
+        s_pair_have = false;
         if (v[0]) {
-            s_target = a;   /* its type comes from the advertisement it's heard in */
-            s_have_target = true;
+            s_pair_addr = a;   /* its type comes from the advertisement it's heard in */
+            s_pair_have = true;
         }
-        s_gen++;
         s_pairing = true;
         s_want = true;
         xEventGroupSetBits(s_ev, EV_WANT);

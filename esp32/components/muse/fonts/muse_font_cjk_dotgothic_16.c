@@ -1,4 +1,6 @@
 /*******************************************************************************
+ * DotGothic16, Copyright 2020 The DotGothic16 Project Authors, SIL Open Font
+ * License 1.1 (OFL-DotGothic16.txt beside this file). Converted with lv_font_conv.
  * Size: 16 px
  * Bpp: 1
  * Opts: --font DotGothic16-Regular.ttf --size 16 --bpp 1 --format lvgl --lv-font-name muse_font_cjk_dotgothic_16 --no-compress -r 0x3000-0x30FF -r 0x4E00-0x9FFF -r 0xFF00-0xFFEF -o font.c

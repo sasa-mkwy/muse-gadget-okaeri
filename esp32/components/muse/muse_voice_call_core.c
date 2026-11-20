@@ -1747,6 +1747,7 @@ uint32_t muse_vc_call_poll(muse_vc_call_t *c, int64_t now_us)
     }
 }
 
+/* Local: thread_id, the chat the call goes to (muse_voice_call.h). */
 bool muse_vc_admission(const char *call_id, const char *device_id, const char *thread_id, bool greeting, char *out,
                        size_t cap)
 {

@@ -164,9 +164,11 @@ static bool at_home(void)
 static void queue_greeting(int64_t away_s)
 {
     int hours = (int)((away_s + 1800) / 3600);
-    portENTER_CRITICAL(&s_lock);
-    snprintf(s_greet, sizeof(s_greet), GREET_FMT,
+    char text[sizeof(s_greet)];   /* formatted outside the critical section */
+    snprintf(text, sizeof(text), GREET_FMT,
              CONFIG_MUSE_PRESENCE_NAME[0] ? CONFIG_MUSE_PRESENCE_NAME : GREET_NAME_DEFAULT, hours < 1 ? 1 : hours);
+    portENTER_CRITICAL(&s_lock);
+    memcpy(s_greet, text, sizeof(s_greet));
     s_greet_ready = true;
     s_greet_tries = 0;
     s_greet_at_us = 0;
@@ -285,8 +287,12 @@ static void save(void)
         ESP_LOGW(TAG, "can't save settings");
         return;
     }
+    char home[sizeof(s_home)];
+    portENTER_CRITICAL(&s_lock);
+    memcpy(home, s_home, sizeof(home));   /* a command may be changing it */
+    portEXIT_CRITICAL(&s_lock);
     nvs_set_u8(h, "on", s_on);
-    nvs_set_str(h, "home", s_home);
+    nvs_set_str(h, "home", home);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -367,6 +373,12 @@ const char *muse_presence_command(const char *sub, const char *v)
         return "ok";
     }
     if (!strcmp(sub, ".greet")) {
+        if (!s_on) {
+            return "error: presence is off (presence=1)";
+        }
+        if (!at_home()) {
+            return "error: not on the home Wi-Fi (presence.home)";
+        }
         queue_greeting(3 * 3600);
         return "ok";
     }

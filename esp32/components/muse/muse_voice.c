@@ -439,12 +439,15 @@ static void new_reply(const char *caption)
 #endif
 }
 
-static void keep_reply(const int16_t *pcm, size_t n)
+/* Keeps reply audio for the keypad's replay. The buffer is taken once, on
+ * the first reply to a voice note (may_alloc); a call never allocates, so a
+ * call's reply is kept only once that buffer exists. */
+static void keep_reply(const int16_t *pcm, size_t n, bool may_alloc)
 {
 #if HOLD_NOTES
     static bool no_room;
     static size_t cap;
-    if (!s_last_reply && !no_room) {
+    if (!s_last_reply && !no_room && may_alloc) {
         /* A minute if there's room for it in one piece, else less. */
         for (cap = REPLAY_MAX_FRAMES; cap >= MUSE_AUDIO_RATE * 10 && !s_last_reply; cap /= 2) {
             s_last_reply = heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -471,6 +474,7 @@ static void keep_reply(const int16_t *pcm, size_t n)
 #else
     (void)pcm;
     (void)n;
+    (void)may_alloc;
 #endif
 }
 
@@ -492,7 +496,9 @@ static bool hatch_reply(bool *delivered)
     static char page[MUSE_CAPTION_MAX];
     char incomplete[sizeof(text)] = "";
     bool done = false, speaking = false, replied = false;
+#if HOLD_NOTES
     bool keeping = false;   /* local: this reply's speech is being kept for replay */
+#endif
     size_t played = 0;
     int64_t t0 = esp_timer_get_time();
     *delivered = false;
@@ -560,13 +566,15 @@ static bool hatch_reply(bool *delivered)
             played += n;
             /* Kept for the keypad's replay only once there's speech: a
              * caption-only reply (paced silence) leaves the last one as it was. */
+#if HOLD_NOTES
             if (muse_hatch_turn_audible()) {
                 if (!keeping) {
                     keeping = true;
                     new_reply(NULL);
                 }
-                keep_reply(buf, n);
+                keep_reply(buf, n, true);
             }
+#endif
         } else if (done) {
             break;
         } else if (speaking) {
@@ -578,7 +586,7 @@ static bool hatch_reply(bool *delivered)
         if ((speaking || replied) && muse_hatch_turn_caption(played, page, sizeof(page))) {
             muse_state_set_caption("%s", page);
 #if HOLD_NOTES
-            if (speaking && !s_last_caption[0]) {
+            if (keeping && !s_last_caption[0]) {
                 strlcpy(s_last_caption, page, sizeof(s_last_caption));   /* its opening page */
             }
 #endif
@@ -1137,7 +1145,8 @@ static void call_replay(void)
     call_view(MUSE_VOICE_VIEW_SPEAKING);
     if (s_last_caption[0]) muse_state_set_caption("%s", s_last_caption);
     for (size_t i = 0; i < s_last_n; i += MUSE_AUDIO_CHUNK) {
-        if (uxQueueMessagesWaiting(s_queue) || atomic_load(&s_shutdown) ||
+        muse_input_event_t peeked;   /* only looked at: run_call takes it */
+        if (xQueuePeek(s_queue, &peeked, 0) == pdTRUE || atomic_load(&s_shutdown) ||
             atomic_exchange(&s_stop_reply, false)) {
             ESP_LOGI(TAG, "replay stopped");
             break;
@@ -1297,7 +1306,7 @@ static void run_call(bool ptt, size_t waking_chunks)
                     fresh = false;
                     new_reply(reply_text);
                 }
-                keep_reply(out, n);
+                keep_reply(out, n, false);
                 muse_audio_write(out, n);
             }
         } else {
@@ -1355,7 +1364,7 @@ static void run_call(bool ptt, size_t waking_chunks)
                 fresh = false;
                 new_reply(reply_text);
             }
-            keep_reply(out, n);
+            keep_reply(out, n, false);
             muse_state_set_level(0);
             call_view(MUSE_VOICE_VIEW_SPEAKING);
             muse_state_set_level(muse_audio_level(out, n));

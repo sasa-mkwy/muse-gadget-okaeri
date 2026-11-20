@@ -32,7 +32,8 @@
  *                        hatch.token+ (append chunk), hatch.test, volume,
  *                        mic_gain, brightness, sleep,
  *                        call.thread (local: the chat UUID calls go to;
- *                        bare clears it)
+ *                        bare clears it), presence... (local:
+ *                        muse_presence.h), keys... (local: muse_hidkey.h)
  *   STATUS (read/notify) JSON snapshot; notifies a short result after each CMD
  *
  * Both require an encrypted, MITM-protected link: the phone pairs with the

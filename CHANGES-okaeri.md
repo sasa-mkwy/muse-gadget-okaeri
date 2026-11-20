@@ -27,13 +27,15 @@ the changes are marked with `Local:` / `local` comments.
 | `README.md` → `README.sdk.md` | Upstream README, moved unchanged |
 | `esp32/components/muse/CMakeLists.txt` | Builds the added sources and the DotGothic16 font |
 | `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME`, `MUSE_PRESENCE_TZ` |
-| `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h`, `muse_chat_priv.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself |
+| `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself; whether a turn has speech yet |
+| `esp32/components/muse/muse_chat_priv.h` | Voice notes from this gadget are named `m5stack_voice_note.wav` |
+| `esp32/components/muse/muse_chat_link.c` | `muse_hatch_turn_audible()` for builds without the voice session |
 | `esp32/components/muse/muse_voice.c`, `.h` | Greeting turns; keypad stop / replay; keeping the last reply |
 | `esp32/components/muse/muse_voice_call.cpp`, `.h`, `muse_voice_call_core.c`, `.h` | Calls can go to a chosen chat (`call.thread`, set on the device) |
 | `esp32/components/muse/muse_app.c` | Starting presence and the keypad |
-| `esp32/components/muse/muse_ble.c`, `.h` | BLE commands for presence, the keypad and `call.thread` |
-| `esp32/components/muse/muse_input.c`, `.h` | Serial commands (`presence...`, `keys...`); keypad screen sleep / wake |
+| `esp32/components/muse/muse_ble.c`, `.h` | Commands for presence, the keypad and `call.thread` (over BLE, and over serial through the same handler) |
+| `esp32/components/muse/muse_input.c`, `.h` | Keypad screen sleep / wake; `gtts.*` debug commands (`MUSE_GADGET_TTS_DEBUG` only) |
 | `esp32/components/muse/muse_settings.c`, `.h` | `call.thread` setting, kept in NVS |
-| `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont behind it |
+| `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont (and accented letters) behind it |
 | `esp32/devices/sdkconfig.muse-m5stack-cores3` | Japanese captions, spoken replies, BLE observer / central for presence and the keypad |
 | `esp32/tests/*` (other files listed by `git diff 463bd2a --stat`) | Test fakes and expectations updated for the above |

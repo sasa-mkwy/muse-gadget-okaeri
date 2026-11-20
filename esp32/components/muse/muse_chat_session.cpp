@@ -2286,7 +2286,8 @@ static void gt_poll(void)
     if (t < s_gt.next_us) {
         return;
     }
-    if (s_gt.phase == GT_PART && MP3_BUF - s_turn.mp3_len < GT_READ_LEN + MP3_HOLD) {
+    /* Room for a whole response: a server that ignores the Range may send up to GT_RX_MAX. */
+    if (s_gt.phase == GT_PART && MP3_BUF - s_turn.mp3_len < GT_RX_MAX + MP3_HOLD) {
         return;   /* decode() makes room as it plays */
     }
     if (s_gt.phase == GT_MANIFEST && !s_gt.hist_done && t >= s_gt.hist_next_us) {
@@ -2572,7 +2573,7 @@ extern "C" void muse_gadget_tts_write(const char *mode)
     int64_t id = muse_link_req_ready()
                      ? muse_link_req_open(verb, url, !strcmp(mode, "fswrite") ? json : text, false, gt_probe_frame, &p)
                      : 0;
-    if (!id || !muse_link_req_send(id, body, n, true, 500)) {
+    if (!id || n < 0 || n >= (int)sizeof(body) || !muse_link_req_send(id, body, n, true, 500)) {
         if (id) {
             muse_link_req_cancel(id);
         }
@@ -2799,8 +2800,8 @@ static void decode(void)
         size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
         if (s_turn.gen == s_gen.load()) {
             mark(M_AUDIO);
+            s_audible = true;   /* before the send: the voice task may run at once */
             xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
-            s_audible = true;
         }
         s_turn.pcm_out += n;
         s_turn.kbps = info.bitrate_kbps;

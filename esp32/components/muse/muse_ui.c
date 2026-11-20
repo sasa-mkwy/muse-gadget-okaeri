@@ -585,7 +585,15 @@ static const lv_font_t *caption_font(void)
 #if CONFIG_MUSE_LATIN_FONT
         static lv_font_t cjk;   /* and a copy of that for accented letters among CJK */
         cjk = CJK_FONT;
+#if CONFIG_MUSE_CJK_FONT_DOTGOTHIC
+        /* Local: DotGothic16, then Unifont, then the accented letters. */
+        static lv_font_t unifont;
+        unifont = muse_font_cjk_16;
+        unifont.fallback = &muse_font_latin_16;
+        cjk.fallback = &unifont;
+#else
         cjk.fallback = &muse_font_latin_16;
+#endif
         font.fallback = &cjk;
 #endif
     }

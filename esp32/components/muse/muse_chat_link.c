@@ -924,6 +924,12 @@ bool muse_hatch_turn_caption(size_t played, char *out, size_t cap)
     return muse_hatch_caption_at(s_turn.text, at < len ? at : len - 1, out, cap);
 }
 
+/* Local (muse_chat.h): no MP3 replies here. */
+bool muse_hatch_turn_audible(void)
+{
+    return false;
+}
+
 size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)
 {
     (void)pcm;
