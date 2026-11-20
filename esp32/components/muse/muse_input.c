@@ -954,7 +954,7 @@ static bool console_command(char *line, bool whole)
         set_face(line + 5);
         return true;
     }
-#if CONFIG_MUSE_GADGET_TTS
+#if CONFIG_MUSE_GADGET_TTS_DEBUG   /* local: debug only, off by default */
     if (!strncmp(line, "gtts.probe=", 11)) {
         extern void muse_gadget_tts_probe(const char *name);   /* muse_chat_session.cpp */
         muse_gadget_tts_probe(line + 11);

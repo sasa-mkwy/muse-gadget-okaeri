@@ -322,6 +322,20 @@ static bool scan(int ms)
 
 /* ---- pairing rules */
 
+/* A bond (keys from an earlier pairing) for the peer on this link. */
+static bool have_bond(uint16_t conn)
+{
+    struct ble_gap_conn_desc d;
+    if (ble_gap_conn_find(conn, &d) != 0) {
+        return false;
+    }
+    struct ble_store_key_sec k;
+    struct ble_store_value_sec v;
+    memset(&k, 0, sizeof(k));
+    k.peer_addr = d.peer_id_addr;
+    return ble_store_read_peer_sec(&k, &v) == 0;
+}
+
 static void sm_ours(void)
 {
     if (!s_sm_swapped) {
@@ -580,9 +594,18 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
             s_where = "securing";
             ESP_LOGI(TAG, "connected (conn %u)", s_conn);
             xEventGroupSetBits(s_ev, EV_CONNECTED);
-            /* Our pairing rules only for this pairing: the phone link keeps
-             * its own the rest of the time (the window is the SMP exchange). */
-            sm_ours();
+            /* Pairing only in pairing mode (keys.pair). Otherwise the keypad
+             * must already be bonded: no new pairing from whoever answers at
+             * its address. Our pairing rules only for that pairing: the phone
+             * link keeps its own the rest of the time (the window is the SMP
+             * exchange). */
+            if (s_pairing) {
+                sm_ours();
+            } else if (!have_bond(s_conn)) {
+                ESP_LOGW(TAG, "no bond for this keypad: disconnecting (keys.forget, then keys.pair)");
+                ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+                return 0;
+            }
             int rc = ble_gap_security_initiate(s_conn);
             if (rc != 0 && rc != BLE_HS_EALREADY) {
                 ESP_LOGW(TAG, "security rc=%d; disconnecting", rc);
@@ -602,7 +625,12 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
         bool bonded = ble_gap_conn_find(ev->enc_change.conn_handle, &d) == 0 && d.sec_state.bonded;
         ESP_LOGI(TAG, "encryption status=%d bonded=%d", ev->enc_change.status, bonded);
         sm_restore();
-        if (ev->enc_change.status == 0) {
+        if (ev->enc_change.status == 0 && !bonded) {
+            /* Encrypted but not bonded: nothing would tell this keypad from
+             * another at the same address next time. Not used. */
+            ESP_LOGW(TAG, "not bonded (the keypad must keep a bond): disconnecting");
+            ble_gap_terminate(ev->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        } else if (ev->enc_change.status == 0) {
             discover(ev->enc_change.conn_handle);
         } else {
             /* HID needs the link encrypted: nothing is subscribed or saved
@@ -616,6 +644,13 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
         ESP_LOGW(TAG, "the keypad asks for a passkey (action %d): not supported", ev->passkey.params.action);
         return 0;
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
+        /* Something at the bonded keypad's address wants to pair afresh.
+         * Only in pairing mode are the old keys dropped for it; otherwise it
+         * could be another device taking the keypad's place. */
+        if (!s_pairing) {
+            ESP_LOGW(TAG, "asked to pair again outside pairing mode: refused (keys.forget, then keys.pair)");
+            return BLE_GAP_REPEAT_PAIRING_IGNORE;
+        }
         struct ble_gap_conn_desc d;
         if (ble_gap_conn_find(ev->repeat_pairing.conn_handle, &d) == 0) {
             ble_store_util_delete_peer(&d.peer_id_addr);
@@ -714,6 +749,15 @@ static void link_task(void *arg)
                 continue;
             }
             xEventGroupWaitBits(s_ev, EV_GONE, pdTRUE, pdFALSE, portMAX_DELAY);
+            if (s_pairing && gen == s_gen) {
+                /* Gone before "ready" (next_op saves only then): nothing new
+                 * was kept. Back to the saved keypad, if any. */
+                bool on;
+                s_have_target = load(&on);
+                s_want = s_have_target && on;
+                s_where = "pairing didn't finish";
+                ESP_LOGW(TAG, "pairing didn't finish; keys.pair to try again");
+            }
             s_pairing = false;
             continue;
         }

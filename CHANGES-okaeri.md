@@ -26,11 +26,12 @@ the changes are marked with `Local:` / `local` comments.
 |---|---|
 | `README.md` → `README.sdk.md` | Upstream README, moved unchanged |
 | `esp32/components/muse/CMakeLists.txt` | Builds the added sources and the DotGothic16 font |
-| `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_PRESENCE_NAME` |
+| `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME` |
 | `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h`, `muse_chat_priv.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself |
 | `esp32/components/muse/muse_voice.c`, `.h` | Greeting turns; keypad stop / replay; keeping the last reply |
 | `esp32/components/muse/muse_voice_call.cpp`, `.h`, `muse_voice_call_core.c`, `.h` | Calls can go to a chosen chat (`call.thread`, set on the device) |
-| `esp32/components/muse/muse_app.c`, `muse_ble.c`, `.h` | Starting presence and the keypad; their BLE commands |
+| `esp32/components/muse/muse_app.c` | Starting presence and the keypad |
+| `esp32/components/muse/muse_ble.c`, `.h` | BLE commands for presence, the keypad and `call.thread` |
 | `esp32/components/muse/muse_input.c`, `.h` | Serial commands (`presence...`, `keys...`); keypad screen sleep / wake |
 | `esp32/components/muse/muse_settings.c`, `.h` | `call.thread` setting, kept in NVS |
 | `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont behind it |

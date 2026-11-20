@@ -2297,6 +2297,10 @@ static bool gt_busy(void)
     return s_gt.phase != GT_IDLE;
 }
 
+#if CONFIG_MUSE_GADGET_TTS_DEBUG
+/* Debug only (CONFIG_MUSE_GADGET_TTS_DEBUG, off by default): these let the
+ * serial console read any path over Home Link, so release builds leave them out. */
+
 /* Serial ">gtts.probe=NAME": one read of CONFIG_MUSE_GADGET_TTS_DIR/NAME,
  * printed as "@gtts.probe {...}", to check the route and the folder. */
 struct gt_probe_t {
@@ -2620,6 +2624,7 @@ extern "C" void muse_gadget_tts_probe(const char *name)
            (int)((now_us() - t0) / 1000), (unsigned)p.len, p.body);
     fflush(stdout);
 }
+#endif /* CONFIG_MUSE_GADGET_TTS_DEBUG */
 #endif /* CONFIG_MUSE_GADGET_TTS */
 
 /* ---- Turn: speech ---- */

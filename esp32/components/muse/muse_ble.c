@@ -168,7 +168,7 @@ static void run_command(char *cmd)
         /* Local: "welcome back" when the owner returns to the room (muse_presence.h). */
         res = muse_presence_command(cmd + 8, v);
     } else if (!strncmp(cmd, "keys", 4) && (!cmd[4] || cmd[4] == '.')) {
-        /* Local experiment: a BLE keypad's keys in the log (muse_hidkey.h). */
+        /* Local: the BLE keypad as buttons (muse_hidkey.h). */
         res = muse_hidkey_command(cmd + 4, v);
     } else if (!strcmp(cmd, "hatch.test")) {
         muse_hatch_test();

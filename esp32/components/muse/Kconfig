@@ -457,13 +457,24 @@ menu "Muse"
             parts it lists and plays them through the usual reply audio path.
             With no manifest within 3 minutes the reply is shown as text, as
             before, and once the turn is over Muse gets a typed note saying so
-            ("[M5Stack] no voice: <reply start>", in Japanese); its answer goes
-            to the serial console only.
+            ("【M5Stack】声が届きませんでした：<reply start>", "no voice reached
+            the gadget"); its answer goes to the serial console only.
 
     config MUSE_GADGET_TTS_DIR
         string "Folder on the VM, relative to the user's home"
         depends on MUSE_GADGET_TTS
         default "workspace/gadget-tts"
+
+    config MUSE_GADGET_TTS_DEBUG
+        bool "Serial gtts.* debug commands (local, development only)"
+        depends on MUSE_GADGET_TTS
+        default n
+        help
+            Adds serial commands that read any path over Home Link
+            (gtts.get, gtts.raw, gtts.probe, gtts.readall) and try writes to
+            the VM (gtts.write), to check the route while developing. They go
+            past what the spoken replies need, so leave this off in builds you
+            give to others.
 
     config MUSE_PRESENCE_NAME
         string "Name used in the welcome-back (okaeri) note to Muse (local)"

@@ -4,7 +4,7 @@
  * service data 0xFCF1 from a non-resolvable random address, as e.g. a Xiaomi
  * 15 sends): the address changes every minute or so, so the strongest one
  * heard is what each round reports. Those addresses identify nobody and are
- * logged only with presence.log on. */
+ * never kept or logged: presence.log shows only signal strengths and counts. */
 
 #include "muse_presence.h"
 
