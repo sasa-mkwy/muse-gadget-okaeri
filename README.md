@@ -11,6 +11,14 @@ Not made or endorsed by Meta. The original SDK README is in
 Meta の Muse Gadget SDK を改造した、**非公式の自作ファーム**です。Meta 公式のものではありません。
 「おかえり」は、部屋に戻ってきたときに Muse が声をかけてくれる機能の名前から取りました。
 
+## デモ
+
+| 「おかえり」（約17秒） | キーパッドで話す・音量・もう一度再生（約2分） |
+|---|---|
+| [![部屋に戻ると、M5Stack が「おかえり、約3時間ぶりだね」と声で迎える](docs/media/okaeri.jpg)](docs/media/okaeri.mp4) | [![キーパッドで話しかけ、返事を声で聞き、音量を変え、もう一度再生する](docs/media/keypad.jpg)](docs/media/keypad.mp4) |
+
+画像を押すと動画が開きます。表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。
+
 ## 対象
 
 - **M5Stack CoreS3 SE** で動作を確かめています（`tools/muse/board.sh build cores3`）。

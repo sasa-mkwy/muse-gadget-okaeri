@@ -13,6 +13,7 @@ the changes are marked with `Local:` / `local` comments.
 |---|---|
 | `README.md` | This mod's README (the upstream one moved to `README.sdk.md`) |
 | `CHANGES-okaeri.md` | This list |
+| `docs/media/okaeri.mp4`, `keypad.mp4` (+ `.jpg` thumbnails) | Demo videos for the README |
 | `esp32/components/muse/muse_presence.c`, `.h` | "okaeri" (welcome back): BLE presence and the greeting |
 | `esp32/components/muse/muse_presence_core.c`, `.h` | Presence logic without ESP-IDF (host-tested) |
 | `esp32/components/muse/muse_hidkey.c`, `.h` | BLE HID keypad as buttons (F17 / F18 / F19) |
