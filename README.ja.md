@@ -10,7 +10,7 @@ Meta の [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
 
 「おかえり」（約17秒）
 
-[![部屋に戻ると、M5Stack が「おかえり、約3時間ぶりだね」と声で迎える](docs/media/okaeri.jpg)](docs/media/okaeri.mp4)
+https://github.com/user-attachments/assets/d291fdce-f3a8-43c5-8ea2-b1a01e37616d
 
 画像を押すと動画が開きます。表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。
 キーパッドで操作する動画は、[3. BLE キーパッド](#3-ble-キーパッドオマケ) にあります。
@@ -83,7 +83,7 @@ Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GAD
 
 キーパッドで話しかけ、返事を声で聞き、音量を変え、もう一度再生するところ（約2分。画像を押すと動画が開きます）:
 
-[![キーパッドで話しかけ、返事を声で聞き、音量を変え、もう一度再生する](docs/media/keypad.jpg)](docs/media/keypad.mp4)
+https://github.com/user-attachments/assets/2b0448a3-6dd3-4478-82d0-0e627804ad2d
 
 | キー | 短く押す | 長押し |
 |---|---|---|
