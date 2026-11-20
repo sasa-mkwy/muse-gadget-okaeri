@@ -35,6 +35,7 @@
 #include "muse_chat.h"
 #include "muse_input.h"
 #include "muse_mem.h"
+#include "muse_presence.h"
 #include "muse_settings.h"
 #include "muse_state.h"
 #include "muse_wifi.h"
@@ -80,6 +81,16 @@ static volatile float s_monitor_db = -100.0f;
 static volatile bool s_chirp;
 static volatile bool s_loopback;
 static volatile bool s_mp3test;
+/* Local (2026-11-13): the BLE keypad's "stop the reply" and "say it again"
+ * (muse_hidkey.c). The last reply's speech is kept in PSRAM, up to a minute. */
+static atomic_bool s_stop_reply;
+static volatile bool s_replay;
+#if HOLD_NOTES
+#define REPLAY_MAX_FRAMES (MUSE_AUDIO_RATE * 60)
+static int16_t *s_last_reply;
+static size_t s_last_n;
+static char s_last_caption[MUSE_CAPTION_MAX];
+#endif
 static atomic_int s_call_view;
 static atomic_bool s_ptt_call;
 static atomic_bool s_shutdown;
@@ -415,14 +426,66 @@ static bool record(bool barge_in, size_t *held, char *why, size_t cap)
 
 static void go_idle(const char *caption);
 
+/* Local: the reply kept for the keypad's "say it again". Both ways Muse
+ * answers keep it: a voice note's reply (hatch_reply) and a call's (run_call:
+ * the talk button with realtime voice). */
+static void new_reply(const char *caption)
+{
+#if HOLD_NOTES
+    s_last_n = 0;
+    strlcpy(s_last_caption, caption ? caption : "", sizeof(s_last_caption));
+#else
+    (void)caption;
+#endif
+}
+
+static void keep_reply(const int16_t *pcm, size_t n)
+{
+#if HOLD_NOTES
+    static bool no_room;
+    static size_t cap;
+    if (!s_last_reply && !no_room) {
+        /* A minute if there's room for it in one piece, else less. */
+        for (cap = REPLAY_MAX_FRAMES; cap >= MUSE_AUDIO_RATE * 10 && !s_last_reply; cap /= 2) {
+            s_last_reply = heap_caps_malloc(cap * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (s_last_reply) {
+                break;
+            }
+        }
+        if (s_last_reply) {
+            ESP_LOGI(TAG, "keeping the last reply: up to %us (PSRAM free %u, largest %u)",
+                     (unsigned)(cap / MUSE_AUDIO_RATE),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        } else {
+            no_room = true;   /* don't ask again for every chunk */
+            ESP_LOGW(TAG, "no PSRAM to keep the last reply (free %u, largest %u)",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        }
+    }
+    if (s_last_reply && s_last_n + n <= cap) {
+        memcpy(s_last_reply + s_last_n, pcm, n * sizeof(int16_t));
+        s_last_n += n;
+    }
+#else
+    (void)pcm;
+    (void)n;
+#endif
+}
+
 /*
  * Plays Hatch's reply as it arrives, with its text as the caption. Returns
  * true if interrupted by a new press. *delivered: the VM has the note.
  */
+/* Local: the turn hatch_reply() waits on is a voice note, unless the gadget
+ * started it itself (the presence greeting), which has no note to talk about. */
+static bool s_own_turn;
+
 static bool hatch_reply(bool *delivered)
 {
     muse_state_set_mode(MUSE_MODE_THINKING);
-    muse_state_set_caption("SENDING VOICE NOTE");   /* until there's a transcript or reply */
+    muse_state_set_caption("%s", s_own_turn ? "" : "SENDING VOICE NOTE");   /* until there's a transcript or reply */
     static int16_t buf[MUSE_AUDIO_CHUNK];
     static const int16_t silence[MUSE_AUDIO_CHUNK];
     char text[96];
@@ -432,6 +495,7 @@ static bool hatch_reply(bool *delivered)
     size_t played = 0;
     int64_t t0 = esp_timer_get_time();
     *delivered = false;
+    atomic_store(&s_stop_reply, false);   /* a stop pressed before this turn isn't for it */
     for (;;) {
         muse_state_poke();   /* an active turn is activity: don't auto-sleep mid-reply */
         muse_hatch_ev_t ev;
@@ -444,7 +508,7 @@ static bool hatch_reply(bool *delivered)
                 break;
             case MUSE_HATCH_EV_SENT:
                 *delivered = true;
-                if (!speaking && !replied) {
+                if (!speaking && !replied && !s_own_turn) {
                     muse_state_set_caption("NOTE SENT - WAITING FOR MUSE");
                 }
                 break;
@@ -475,16 +539,26 @@ static bool hatch_reply(bool *delivered)
             muse_state_set_level(0);
             return true;
         }
+        if (atomic_exchange(&s_stop_reply, false)) {
+            /* Local: the keypad's stop. Ends the turn without a recording. */
+            ESP_LOGI(TAG, "reply stopped");
+            muse_hatch_turn_cancel();
+            muse_state_set_level(0);
+            go_idle("");
+            return false;
+        }
         size_t n = muse_hatch_turn_read(buf, MUSE_AUDIO_CHUNK, speaking || done ? 0 : 20);
         if (n) {
             if (!speaking) {
                 speaking = true;
+                new_reply(NULL);
                 muse_state_set_mode(MUSE_MODE_SPEAKING);
                 ESP_LOGI(TAG, "reply audio after %.2fs", (esp_timer_get_time() - t0) / 1e6);
             }
             muse_state_set_level(muse_audio_level(buf, n));
             muse_audio_write(buf, n);
             played += n;
+            keep_reply(buf, n);
         } else if (done) {
             break;
         } else if (speaking) {
@@ -495,6 +569,11 @@ static bool hatch_reply(bool *delivered)
         /* The page being said, or before the speech the reply's opening page. */
         if ((speaking || replied) && muse_hatch_turn_caption(played, page, sizeof(page))) {
             muse_state_set_caption("%s", page);
+#if HOLD_NOTES
+            if (speaking && !s_last_caption[0]) {
+                strlcpy(s_last_caption, page, sizeof(s_last_caption));   /* its opening page */
+            }
+#endif
         }
     }
     muse_state_set_level(0);
@@ -648,6 +727,33 @@ static bool press_waiting(void)
         xQueueReceive(s_queue, &ev, 0);
     }
     return false;
+}
+
+/* Local: the keypad's "say it again": the last reply's speech, from PSRAM.
+ * A press or the keypad's stop cuts it short; the press stays queued. */
+static void replay_last(void)
+{
+    if (!s_last_reply || !s_last_n) {
+        ESP_LOGI(TAG, "no reply kept to say again (%s)", s_last_reply ? "empty" : "no buffer");
+        muse_state_set_hint("NO REPLY YET");
+        return;
+    }
+    ESP_LOGI(TAG, "replaying the last reply (%.1fs)", (double)s_last_n / MUSE_AUDIO_RATE);
+    atomic_store(&s_stop_reply, false);
+    muse_state_set_mode(MUSE_MODE_SPEAKING);
+    muse_state_set_caption("%s", s_last_caption);
+    for (size_t i = 0; i < s_last_n; i += MUSE_AUDIO_CHUNK) {
+        if (press_waiting() || atomic_exchange(&s_stop_reply, false)) {
+            ESP_LOGI(TAG, "replay stopped");
+            break;
+        }
+        size_t n = s_last_n - i < MUSE_AUDIO_CHUNK ? s_last_n - i : MUSE_AUDIO_CHUNK;
+        muse_state_poke();
+        muse_state_set_level(muse_audio_level(s_last_reply + i, n));
+        muse_audio_write(s_last_reply + i, n);
+    }
+    muse_state_set_level(0);
+    go_idle("");
 }
 
 static void back_off(void)
@@ -1005,8 +1111,52 @@ static void call_view(muse_voice_view_t view)
 /* One read/write per pass paces the shared duplex bus. PTT admits the held
  * interval plus a bounded capture-lag tail; never idle pre-roll or a block
  * crossing into a different press. */
+/* Local: the keypad's "say it again" during a talk-button call, while it's
+ * ready for the next press. Any input (a press, an end) or the keypad's stop
+ * cuts it short; the input stays queued for call_input. */
+#define CALL_REPLY_GAP_US 3000000LL   /* hands-free call: speech after 3 s quiet is a new reply */
+
+static void call_replay(void)
+{
+#if HOLD_NOTES
+    if (!s_last_reply || !s_last_n) {
+        muse_state_set_hint("NO REPLY YET");
+        return;
+    }
+    ESP_LOGI(TAG, "replaying the last reply (%.1fs)", (double)s_last_n / MUSE_AUDIO_RATE);
+    atomic_store(&s_stop_reply, false);
+    muse_state_set_level(0);
+    call_view(MUSE_VOICE_VIEW_SPEAKING);
+    if (s_last_caption[0]) muse_state_set_caption("%s", s_last_caption);
+    for (size_t i = 0; i < s_last_n; i += MUSE_AUDIO_CHUNK) {
+        if (uxQueueMessagesWaiting(s_queue) || atomic_load(&s_shutdown) ||
+            atomic_exchange(&s_stop_reply, false)) {
+            ESP_LOGI(TAG, "replay stopped");
+            break;
+        }
+        size_t n = s_last_n - i < MUSE_AUDIO_CHUNK ? s_last_n - i : MUSE_AUDIO_CHUNK;
+        muse_state_poke();
+        muse_state_set_level(muse_audio_level(s_last_reply + i, n));
+        muse_audio_write(s_last_reply + i, n);
+        /* Paired with the write, as run_call does: what the mic hears of
+         * this (its echo) mustn't wait in DMA to open a press cutting in. */
+        muse_audio_read(s_chunk, MUSE_AUDIO_CHUNK);
+    }
+    muse_state_set_level(0);
+    call_view(MUSE_VOICE_VIEW_READY);
+    muse_state_set_caption("HOLD YELLOW TO TALK");
+#else
+    muse_state_set_hint("NO REPLY YET");
+#endif
+}
+
 static void run_call(bool ptt, size_t waking_chunks)
 {
+    /* Local: the keypad's reply keeping, stop and "say it again" (above). */
+    unsigned kept_press = ~0u;   /* a reply after a new press is a new one */
+    bool fresh = true, muted = false;
+    char reply_text[96] = "";
+    int64_t last_out_us = 0;
     static int16_t out[MUSE_AUDIO_CHUNK];
     static const int16_t silence[MUSE_AUDIO_CHUNK];
     char text[96] = "";
@@ -1053,7 +1203,14 @@ static void run_call(bool ptt, size_t waking_chunks)
                 muse_state_set_caption("\"%s\"", text);
                 break;
             case MUSE_VOICE_CALL_EV_REPLY:
+                if (muted) break;   /* Local: the keypad stopped this reply */
                 muse_state_set_caption("%s", text);
+                strlcpy(reply_text, text, sizeof(reply_text));
+#if HOLD_NOTES
+                if (!fresh) {   /* the transcript grows as it comes: keep the latest */
+                    strlcpy(s_last_caption, text, sizeof(s_last_caption));
+                }
+#endif
                 break;
             case MUSE_VOICE_CALL_EV_HOLD:
                 c.server_hold = true;
@@ -1097,9 +1254,44 @@ static void run_call(bool ptt, size_t waking_chunks)
         size_t n = c.hung_up || (ptt && (c.held || c.release_until)) ? 0 :
             muse_voice_call_read(out, MUSE_AUDIO_CHUNK, &flushed);
         if (flushed) muse_vc_gate_flush(&c.gate, now);
+        if (c.press != kept_press) {   /* Local: a new press, a new reply to come */
+            kept_press = c.press;
+            fresh = true;
+            muted = false;
+            reply_text[0] = '\0';
+            atomic_store(&s_stop_reply, false);
+        }
+        if (!ptt && !fresh && last_out_us && now - last_out_us > CALL_REPLY_GAP_US) {
+            fresh = true;   /* hands free there are no presses: a pause ends a reply */
+            muted = false;
+            reply_text[0] = '\0';
+        }
+        if (ptt && muted && !n && !status.reply_open) {
+            fresh = true;   /* that reply is over: one coming on its own isn't stopped */
+            muted = false;
+            reply_text[0] = '\0';
+        }
+        /* Only a reply already playing is stopped; before one starts the stop
+         * only clears (it isn't for the next reply). */
+        if (atomic_exchange(&s_stop_reply, false) && !c.held && !fresh && !muted) {
+            ESP_LOGI(TAG, "reply stopped");   /* the rest of it is read and dropped */
+            muted = true;
+            muse_vc_gate_flush(&c.gate, now);   /* the speaker is quiet now: no echo to wait out */
+        }
         if (n) {
-            muse_vc_gate_playout(&c.gate, out, n, now, CALL_SPEAKER_LAG_US);
-            muse_audio_write(out, n);
+            last_out_us = now;
+            if (muted) {
+                muse_audio_write(silence, MUSE_AUDIO_CHUNK);
+                n = 0;   /* nothing played: no mouth level below */
+            } else {
+                muse_vc_gate_playout(&c.gate, out, n, now, CALL_SPEAKER_LAG_US);
+                if (fresh) {
+                    fresh = false;
+                    new_reply(reply_text);
+                }
+                keep_reply(out, n);
+                muse_audio_write(out, n);
+            }
         } else {
             muse_audio_write(silence, MUSE_AUDIO_CHUNK);
         }
@@ -1107,6 +1299,7 @@ static void run_call(bool ptt, size_t waking_chunks)
         if (ptt && !c.held && !status.sending &&
             ((!status.heard && !status.reply_open) || (status.reply_done && !speaking))) c.awaiting = false;
         if (ptt && (status.heard || status.reply_open) && !status.reply_done) c.awaiting = true;
+        if (ptt && muted) c.awaiting = false;   /* Local: stopped, it's ready for the next press */
         muse_voice_view_t view = c.hung_up ? MUSE_VOICE_VIEW_ENDING :
             !c.live ? MUSE_VOICE_VIEW_CONNECTING :
             c.server_hold ? MUSE_VOICE_VIEW_THINKING :
@@ -1126,6 +1319,10 @@ static void run_call(bool ptt, size_t waking_chunks)
                              view == MUSE_VOICE_VIEW_LISTENING ? mic_level : 0);
         if (ptt && status.overflow) muse_state_set_caption("MIC BUFFER FULL - RELEASE AND RETRY");
         else if (ptt && status.reply_lost) muse_state_set_caption("REPLY MISSED - HOLD TO TRY AGAIN");
+        if (s_replay) {   /* Local: the keypad's "say it again", only between turns */
+            s_replay = false;
+            if (ptt && view == MUSE_VOICE_VIEW_READY) call_replay();
+        }
         if (c.hung_up && now > c.give_up) break;
     }
     finish_release(&c);
@@ -1145,6 +1342,12 @@ static void run_call(bool ptt, size_t waking_chunks)
             bool flushed;
             size_t n = muse_voice_call_read(out, MUSE_AUDIO_CHUNK, &flushed);
             if (!n) break;
+            if (muted || atomic_load(&s_stop_reply)) continue;   /* Local: the keypad stopped it */
+            if (fresh) {
+                fresh = false;
+                new_reply(reply_text);
+            }
+            keep_reply(out, n);
             muse_state_set_level(0);
             call_view(MUSE_VOICE_VIEW_SPEAKING);
             muse_state_set_level(muse_audio_level(out, n));
@@ -1170,7 +1373,7 @@ static void voice_task(void *arg)
             muse_input_event_t ev;
             bool asleep = muse_state_asleep();
             bool battery = muse_state_on_battery();
-            bool rest = asleep && battery && !s_chirp && !s_mp3test && !s_loopback;
+            bool rest = asleep && battery && !s_chirp && !s_mp3test && !s_loopback && !s_replay;
 #if HOLD_NOTES
             /* A press goes first: send_held() leaves it queued and returns
              * without backing off, so retrying before it's read would spin. */
@@ -1181,6 +1384,32 @@ static void voice_task(void *arg)
                 pre_reset();
                 if (!pending_down && !asleep && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
                     muse_state_make_happy();
+                    go_idle("");
+                }
+                continue;
+            }
+#endif
+#if CONFIG_MUSE_HATCH && HOLD_NOTES
+            /* Local: "welcome back" when the owner returns to the room (muse_presence.h).
+             * A press goes first; the greeting waits for Hatch to be in reach. */
+            static char greet[200];
+            if (!press_waiting() && muse_hatch_ready() && muse_presence_take_greeting(greet, sizeof(greet))) {
+                set_resting(false);   /* full power while it goes, even asleep */
+                muse_wifi_power(MUSE_WIFI_FULL);
+                muse_state_set_asleep(false);   /* they're here: show the face */
+                bool delivered = false;
+                char *text = strdup(greet);
+                if (text) {
+                    ESP_LOGI(TAG, "presence: greeting");
+                    muse_hatch_spoken_turn(text);
+                    s_own_turn = true;
+                    pending_down = hatch_reply(&delivered);
+                    s_own_turn = false;
+                }
+                muse_presence_greeting_done(delivered || pending_down);
+                pre_reset();
+                if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
+                    muse_state_make_happy();   /* as after a saved note's reply */
                     go_idle("");
                 }
                 continue;
@@ -1215,6 +1444,13 @@ static void voice_task(void *arg)
             if (s_loopback) {
                 s_loopback = false;
                 muse_audio_loopback_test(muse_settings_volume());
+                pre_reset();
+            }
+            if (s_replay) {
+                s_replay = false;
+#if HOLD_NOTES
+                replay_last();
+#endif
                 pre_reset();
             }
             /* The 20 ms read paces this loop. */
@@ -1337,6 +1573,23 @@ void muse_voice_request_loopback(void)
 {
     s_loopback = true;
     muse_state_nudge();
+}
+
+void muse_voice_request_stop_reply(void)
+{
+    atomic_store(&s_stop_reply, true);
+    muse_state_nudge();
+}
+
+void muse_voice_request_replay(void)
+{
+    muse_mode_t mode = muse_state_mode(NULL);
+    if (mode == MUSE_MODE_IDLE) {   /* during a turn it's ignored */
+        s_replay = true;
+        muse_state_nudge();
+    } else {
+        ESP_LOGI(TAG, "say it again: ignored (mode %d)", (int)mode);
+    }
 }
 
 void muse_voice_request_mp3test(void)

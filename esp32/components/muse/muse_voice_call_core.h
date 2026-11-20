@@ -484,8 +484,11 @@ uint32_t muse_vc_call_lost(muse_vc_call_t *c, int64_t now_us);
 /* Deadlines, and the next step of an ending call. */
 uint32_t muse_vc_call_poll(muse_vc_call_t *c, int64_t now_us);
 
-/* The admission record line (newline-terminated). device_id may be empty. */
-bool muse_vc_admission(const char *call_id, const char *device_id, bool greeting, char *out, size_t cap);
+/* The admission record line (newline-terminated). device_id may be empty.
+ * thread_id (local): the chat (its UUID) the call goes to; empty or NULL leaves
+ * the field out, and Muse takes the call in the account's main chat. */
+bool muse_vc_admission(const char *call_id, const char *device_id, const char *thread_id, bool greeting, char *out,
+                       size_t cap);
 /* The capability offer that follows the admission record: the gadget ends the
  * call on a session_control stop (it drains playback, then sends end-call), so
  * Muse may end a call that way when the caller says goodbye, instead of a

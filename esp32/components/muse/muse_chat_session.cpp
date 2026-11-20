@@ -155,12 +155,13 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 
 /* ---- Voice task <-> session task ---- */
 
-enum cmd_type_t : uint8_t { CMD_CONNECT, CMD_FORGET, CMD_BEGIN, CMD_END, CMD_CANCEL, CMD_TEXT, CMD_TEXT_CANCEL, CMD_WAKE };
+enum cmd_type_t : uint8_t { CMD_CONNECT, CMD_FORGET, CMD_BEGIN, CMD_END, CMD_CANCEL, CMD_TEXT, CMD_TEXT_CANCEL, CMD_WAKE,
+                             CMD_SPOKEN /* local */ };
 
 struct cmd_t {
     cmd_type_t type;
     uint32_t gen;
-    char *text;              /* CMD_TEXT: malloc'd, freed by the session task */
+    char *text;              /* CMD_TEXT, CMD_SPOKEN: malloc'd, freed by the session task */
 };
 
 struct ev_t {
@@ -288,6 +289,18 @@ static char s_reply_shown[EV_TEXT];   /* the pre-speech caption last sent */
 static void mark(mark_t m);
 static bool open_note(void);
 static void log_marks(void);
+#if CONFIG_MUSE_GADGET_TTS
+/* Local: replies spoken from MP3s a bridge prepares on the VM (see the
+ * "Gadget TTS" section before start_tts). */
+static void gt_turn_reset(void);
+static void gt_append(int i, const char *text);
+static void gt_final(int i, const char *display_text, const char *content);
+static bool gt_begin(int i);
+static void gt_poll(void);
+static void gt_cancel(void);
+static bool gt_busy(void);
+static void gt_send_notice(void);
+#endif
 static int16_t *s_pcm;       /* MINIMP3_MAX_SAMPLES_PER_FRAME */
 static int16_t *s_pcm16;     /* resampled output */
 static int64_t s_last_seq;
@@ -996,6 +1009,9 @@ static void turn_reset_streams(void)
 static void turn_finish(void)
 {
     turn_reset_streams();
+#if CONFIG_MUSE_GADGET_TTS
+    gt_cancel();
+#endif
     s_turn.phase = P_IDLE;
     s_turn.dict_id = s_turn.chat_id = 0;
     s_turn.tts_msg = -1;
@@ -1047,6 +1063,9 @@ static bool turn_start(uint32_t gen, bool text)
 #endif
     s_turn.text = text;
     s_turn.tts_msg = -1;
+#if CONFIG_MUSE_GADGET_TTS
+    gt_turn_reset();
+#endif
     memset(s_marks, 0, sizeof(s_marks));
     s_reply_shown[0] = '\0';
     s_turn.start_us = now_us();
@@ -1547,6 +1566,9 @@ static void on_event(cJSON *line)
         } else if (text && text[0]) {
             mark(M_TEXT);
             append_text(m, text);
+#if CONFIG_MUSE_GADGET_TTS
+            gt_append(i, text);
+#endif
             show_reply_start(m);   /* ignored once the speech starts */
         }
     } else if (done || full) {
@@ -1555,7 +1577,22 @@ static void on_event(cJSON *line)
             text = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "content"));
         }
         cJSON *ready = cJSON_GetObjectItem(payload, "display_text_ready");
+#if CONFIG_MUSE_GADGET_TTS
+        {
+            const char *dt = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "display_text"));
+            const char *ct = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "content"));
+            ESP_LOGI(TAG, "gadget tts: %s msg %d: display_text %d, content %d, streamed %u bytes, ready %s",
+                     event, i, dt ? (int)strlen(dt) : -1, ct ? (int)strlen(ct) : -1, (unsigned)m.len,
+                     ready ? (cJSON_IsTrue(ready) ? "true" : "false") : "absent");
+        }
+#endif
         if (done || !cJSON_IsFalse(ready)) {
+#if CONFIG_MUSE_GADGET_TTS
+            if (!m.done && !s_turn.text) {
+                gt_final(i, cJSON_GetStringValue(cJSON_GetObjectItem(payload, "display_text")),
+                         cJSON_GetStringValue(cJSON_GetObjectItem(payload, "content")));
+            }
+#endif
             message_done(i, text);
         }
     }
@@ -1581,6 +1618,1010 @@ static void on_chat_ack(stream_t *s)
     emit(MUSE_HATCH_EV_SENT, nullptr);
 }
 
+/* ---- Gadget TTS (local addition, CONFIG_MUSE_GADGET_TTS) ----
+ *
+ * A bridge on the VM watches Muse's replies, synthesises each one a sentence
+ * at a time and leaves, under CONFIG_MUSE_GADGET_TTS_DIR in the user's home:
+ *   <key>.json      {"chunks": N, "files": ["<key>-0.mp3", ...]}, written first
+ *   <key>-<n>.mp3   each part, as it's ready (written whole, then renamed in)
+ * key: the first 16 hex digits of the SHA-256 of the reply's UTF-8 text, CRLF
+ * turned into LF and surrounding whitespace (ASCII and U+3000) trimmed.
+ *
+ * This board reads them over Home Link's own session with GET /fs/raw/<path>
+ * and a Range of GT_READ_LEN (the route display.draw_file uses; POST /fs/read
+ * is refused to gadget credentials) and feeds the MP3 to tts_data(). Link's callback runs on Link's task: it only
+ * copies the response into s_gt_rx under a lock; everything else runs here,
+ * on hatch_task. No manifest in GT_MANIFEST_WAIT_US: the reply is shown as
+ * text at reading pace, as without this option.
+ */
+#if CONFIG_MUSE_GADGET_TTS
+#include "freertos/semphr.h"
+#include "psa/crypto.h"
+
+static void tts_data(const uint8_t *data, size_t len);
+
+#define GT_KEYS 3                                /* display_text, content, the streamed text */
+#define GT_TEXT_MAX (16 * 1024)                  /* streamed text kept per message for its key */
+#define GT_READ_LEN (8 * 1024)                   /* one Range of an MP3 part */
+#define GT_MANIFEST_LEN (8 * 1024)
+#define GT_RX_MAX (12 * 1024)
+#define GT_MAX_PARTS 48
+#define GT_MANIFEST_WAIT_US (180 * 1000000LL)
+#define GT_PART_WAIT_US (60 * 1000000LL)
+#define GT_RETRY_US (1000 * 1000LL)              /* not there yet: ask again after this */
+#define GT_REQ_TIMEOUT_US (15 * 1000000LL)
+#define GT_MAX_ERRORS 5                          /* failed reads in a row inside a part */
+/* One history entry repeats the text three times (display_text, content and
+ * payload.display_text) plus ~2 KB of fields; a response frame over the
+ * session's 12 KB inbound buffer ends the whole session, so longer replies
+ * aren't fetched. */
+#define GT_HIST_MAX_TEXT 2400
+#define GT_HIST_TRIES 3
+#define GT_HIST_RETRY_US (8 * 1000000LL)
+
+struct gt_rx_t {             /* shared with Link's task, under s_gt_mux */
+    uint32_t token;
+    int status;
+    bool done, failed;
+    size_t len;
+    bool overflow;
+    uint8_t *body;           /* GT_RX_MAX */
+};
+
+enum gt_phase_t : uint8_t { GT_IDLE, GT_MANIFEST, GT_PART };
+
+struct gt_t {
+    gt_phase_t phase;
+    int msg;
+    int key;                 /* the key whose manifest was found; polled in turn until then */
+    int64_t deadline_us, next_us, req_us;
+    int64_t req_id;
+    bool in_flight;
+    uint32_t token;
+    char files[GT_MAX_PARTS][40];
+    int nparts, part;
+    size_t offset;           /* within the part */
+    size_t want;             /* the Range in flight's length */
+    size_t skip;             /* ID3v2 tag bytes still to drop */
+    int errors;
+    bool any_audio;
+    uint32_t bytes;
+    bool logged_miss;
+    /* delta.message_done carries no display_text or content, so on a spoken
+     * turn the key comes only from the streamed pieces: one piece lost and it
+     * never matches. The reply's whole text is fetched from GET /chat/history
+     * (readable with gadget credentials) and keyed too. */
+    bool hist_req;           /* the request in flight is the history one */
+    bool hist_done;          /* found it, or gave up */
+    int hist_tries;
+    int64_t hist_next_us;
+};
+
+static SemaphoreHandle_t s_gt_mux;
+static gt_rx_t s_gt_rx;
+static gt_t s_gt;
+static char *s_gt_text;      /* MAX_MSGS * GT_TEXT_MAX: streamed text per message */
+static size_t s_gt_text_len[MAX_MSGS];
+static bool s_gt_text_cut[MAX_MSGS];
+static char s_gt_keys[MAX_MSGS][GT_KEYS][17];
+static int s_gt_nkeys[MAX_MSGS];
+static char *s_gt_norm;      /* GT_TEXT_MAX scratch for normalising */
+static uint8_t *s_gt_data;   /* the last read's bytes */
+/* No speech for a reply: once the turn is over, this goes to Muse as a typed
+ * message (its answer goes to the console, not the screen or speaker). */
+#define GT_NOTICE_HEAD "\xE3\x80\x90M5Stack\xE3\x80\x91\xE5\xA3\xB0\xE3\x81\x8C\xE5\xB1\x8A\xE3\x81\x8D\xE3\x81\xBE\xE3\x81\x9B\xE3\x82\x93\xE3\x81\xA7\xE3\x81\x97\xE3\x81\x9F\xEF\xBC\x9A"   /* 【M5Stack】声が届きませんでした： */
+#define GT_NOTICE_TEXT_BYTES 90  /* the reply's first ~30 characters */
+static char s_gt_notice[sizeof(GT_NOTICE_HEAD) + GT_NOTICE_TEXT_BYTES + 8];
+
+static bool gt_init(void)
+{
+    if (s_gt_mux) {
+        return true;
+    }
+    s_gt_text = static_cast<char *>(psram_alloc(MAX_MSGS * GT_TEXT_MAX));
+    s_gt_norm = static_cast<char *>(psram_alloc(GT_TEXT_MAX));
+    s_gt_rx.body = static_cast<uint8_t *>(psram_alloc(GT_RX_MAX + 1));
+    s_gt_data = static_cast<uint8_t *>(psram_alloc(GT_RX_MAX));
+    if (!s_gt_text || !s_gt_norm || !s_gt_rx.body || !s_gt_data) {
+        ESP_LOGE(TAG, "gadget tts: out of memory");
+        return false;
+    }
+    s_gt_mux = xSemaphoreCreateMutex();
+    return s_gt_mux != nullptr;
+}
+
+static void gt_turn_reset(void)
+{
+    memset(s_gt_text_len, 0, sizeof(s_gt_text_len));
+    memset(s_gt_text_cut, 0, sizeof(s_gt_text_cut));
+    memset(s_gt_nkeys, 0, sizeof(s_gt_nkeys));
+}
+
+static void gt_append(int i, const char *text)
+{
+    if (i < 0 || i >= MAX_MSGS || !gt_init()) {
+        return;
+    }
+    size_t add = strlen(text), used = s_gt_text_len[i];
+    if (used + add >= GT_TEXT_MAX) {
+        s_gt_text_cut[i] = true;   /* too long to key from the pieces */
+        return;
+    }
+    memcpy(s_gt_text + i * GT_TEXT_MAX + used, text, add);
+    s_gt_text_len[i] = used + add;
+}
+
+static bool gt_space(const unsigned char *p, size_t left, size_t *n)
+{
+    if (left && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == '\v' || *p == '\f')) {
+        *n = 1;
+        return true;
+    }
+    if (left >= 3 && p[0] == 0xe3 && p[1] == 0x80 && p[2] == 0x80) {   /* U+3000 */
+        *n = 3;
+        return true;
+    }
+    return false;
+}
+
+/* Normalises text into s_gt_norm and keys it. False if it's empty or too long. */
+static bool gt_key(const char *text, size_t len, char out[17])
+{
+    if (!text || len >= GT_TEXT_MAX) {
+        return false;
+    }
+    size_t n = 0;
+    for (size_t k = 0; k < len; k++) {
+        if (text[k] == '\r' && k + 1 < len && text[k + 1] == '\n') {
+            continue;
+        }
+        s_gt_norm[n++] = text[k];
+    }
+    const unsigned char *p = reinterpret_cast<const unsigned char *>(s_gt_norm);
+    size_t start = 0, end = n, w;
+    while (start < end && gt_space(p + start, end - start, &w)) {
+        start += w;
+    }
+    for (;;) {
+        if (end > start && gt_space(p + end - 1, 1, &w)) {
+            end -= 1;
+        } else if (end >= start + 3 && gt_space(p + end - 3, 3, &w) && w == 3) {
+            end -= 3;
+        } else {
+            break;
+        }
+    }
+    if (end <= start) {
+        return false;
+    }
+    uint8_t hash[32];
+    size_t hash_len = 0;
+    if (psa_crypto_init() != PSA_SUCCESS ||
+        psa_hash_compute(PSA_ALG_SHA_256, p + start, end - start, hash, sizeof(hash), &hash_len) != PSA_SUCCESS) {
+        return false;
+    }
+    static const char hex[] = "0123456789abcdef";
+    for (int k = 0; k < 8; k++) {
+        out[2 * k] = hex[hash[k] >> 4];
+        out[2 * k + 1] = hex[hash[k] & 15];
+    }
+    out[16] = '\0';
+    return true;
+}
+
+static void gt_add_key(int i, const char *text, size_t len, const char *what)
+{
+    char key[17];
+    if (s_gt_nkeys[i] >= GT_KEYS || !gt_key(text, len, key)) {
+        return;
+    }
+    for (int k = 0; k < s_gt_nkeys[i]; k++) {
+        if (!strcmp(s_gt_keys[i][k], key)) {
+            return;
+        }
+    }
+    strlcpy(s_gt_keys[i][s_gt_nkeys[i]++], key, 17);
+    ESP_LOGI(TAG, "gadget tts: message %d key %s from %s (%u bytes)", i, key, what, (unsigned)len);
+}
+
+static void gt_final(int i, const char *display_text, const char *content)
+{
+    if (i < 0 || i >= MAX_MSGS || !gt_init()) {
+        return;
+    }
+    if (display_text && display_text[0]) {
+        gt_add_key(i, display_text, strlen(display_text), "display_text");
+    }
+    if (content && content[0]) {
+        gt_add_key(i, content, strlen(content), "content");
+    }
+    if (s_gt_text_len[i] && !s_gt_text_cut[i]) {
+        gt_add_key(i, s_gt_text + i * GT_TEXT_MAX, s_gt_text_len[i], "streamed text");
+    }
+}
+
+static void gt_on_frame(void *ctx, int status, const uint8_t *data, size_t len, bool end)
+{
+    uint32_t token = (uint32_t)(uintptr_t)ctx;
+    xSemaphoreTake(s_gt_mux, portMAX_DELAY);
+    if (token == s_gt_rx.token && !s_gt_rx.done) {
+        if (status < 0) {
+            s_gt_rx.failed = true;
+            s_gt_rx.done = true;
+        } else {
+            if (status > 0) {
+                s_gt_rx.status = status;
+            }
+            if (len) {
+                size_t take = len <= GT_RX_MAX - s_gt_rx.len ? len : GT_RX_MAX - s_gt_rx.len;
+                memcpy(s_gt_rx.body + s_gt_rx.len, data, take);
+                s_gt_rx.len += take;
+                s_gt_rx.overflow |= take < len;
+            }
+            if (end) {
+                s_gt_rx.done = true;
+            }
+        }
+    }
+    xSemaphoreGive(s_gt_mux);
+}
+
+static void gt_drop_request(void)
+{
+    if (s_gt.in_flight) {
+        xSemaphoreTake(s_gt_mux, portMAX_DELAY);
+        s_gt_rx.token = 0;   /* late frames for it are ignored */
+        xSemaphoreGive(s_gt_mux);
+        muse_link_req_cancel(s_gt.req_id);
+        s_gt.in_flight = false;
+    }
+}
+
+static bool gt_read(const char *name, size_t offset, size_t want)
+{
+    if (!muse_link_req_ready()) {
+        return false;
+    }
+    /* GET /fs/raw/<dir>/<name> with a Range, as display.draw_file reads: the
+     * reply is the bytes themselves (206), the whole file (200), 416 past the
+     * end or 404 while it isn't there. Names are checked to [0-9a-z.-]. */
+    char url[160], range[48];
+    int n = snprintf(url, sizeof(url), "/fs/raw/%s/%s", CONFIG_MUSE_GADGET_TTS_DIR, name);
+    if (n <= 0 || n >= (int)sizeof(url)) {
+        return false;
+    }
+    snprintf(range, sizeof(range), "bytes=%u-%u", (unsigned)offset, (unsigned)(offset + want - 1));
+    uint32_t token = ++s_gt.token ? s_gt.token : ++s_gt.token;
+    xSemaphoreTake(s_gt_mux, portMAX_DELAY);
+    s_gt_rx.token = token;
+    s_gt_rx.status = 0;
+    s_gt_rx.done = s_gt_rx.failed = s_gt_rx.overflow = false;
+    s_gt_rx.len = 0;
+    xSemaphoreGive(s_gt_mux);
+    const char *headers[] = { "Range", range, nullptr };
+    int64_t id = muse_link_req_open("GET", url, headers, true, gt_on_frame, (void *)(uintptr_t)token);
+    if (!id) {
+        return false;
+    }
+    s_gt.req_id = id;
+    s_gt.in_flight = true;
+    s_gt.req_us = now_us();
+    s_gt.want = want;
+    return true;
+}
+
+/* GET /chat/history?limit=1 for the reply's whole text (see hist_req). */
+static bool gt_history_read(void)
+{
+    if (!muse_link_req_ready()) {
+        return false;
+    }
+    uint32_t token = ++s_gt.token ? s_gt.token : ++s_gt.token;
+    xSemaphoreTake(s_gt_mux, portMAX_DELAY);
+    s_gt_rx.token = token;
+    s_gt_rx.status = 0;
+    s_gt_rx.done = s_gt_rx.failed = s_gt_rx.overflow = false;
+    s_gt_rx.len = 0;
+    xSemaphoreGive(s_gt_mux);
+    int64_t id = muse_link_req_open("GET", "/chat/history?limit=1", nullptr, true, gt_on_frame,
+                                    (void *)(uintptr_t)token);
+    if (!id) {
+        return false;
+    }
+    s_gt.req_id = id;
+    s_gt.in_flight = true;
+    s_gt.hist_req = true;
+    s_gt.req_us = now_us();
+    s_gt.want = GT_RX_MAX;
+    return true;
+}
+
+/* Looks for message i in the history response in s_gt_data and keys its
+ * display_text and content. True once it was found. */
+static bool gt_history_take(int i, size_t len)
+{
+    if (len >= GT_RX_MAX) {
+        return false;
+    }
+    s_gt_data[len] = '\0';
+    cJSON *root = cJSON_Parse(reinterpret_cast<char *>(s_gt_data));
+    cJSON *events = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "chat_events");
+    bool found = false;
+    cJSON *ev;
+    cJSON_ArrayForEach(ev, events) {
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(ev, "message_id"));
+        if (!id || strcmp(id, s_turn.msgs[i].id) != 0) {
+            continue;
+        }
+        cJSON *payload = cJSON_GetObjectItem(ev, "payload");
+        const char *dt = cJSON_GetStringValue(cJSON_GetObjectItem(ev, "display_text"));
+        if (!dt) {
+            dt = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "display_text"));
+        }
+        const char *ct = cJSON_GetStringValue(cJSON_GetObjectItem(payload, "content"));
+        if (!ct) {
+            ct = cJSON_GetStringValue(cJSON_GetObjectItem(ev, "content"));
+        }
+        int before = s_gt_nkeys[i];
+        if (dt && dt[0]) {
+            gt_add_key(i, dt, strlen(dt), "history display_text");
+        }
+        if (ct && ct[0]) {
+            gt_add_key(i, ct, strlen(ct), "history content");
+        }
+        const char *whole = dt && dt[0] ? dt : ct;
+        size_t streamed = s_gt_text_len[i];
+        if (whole && (strlen(whole) != streamed ||
+                      memcmp(whole, s_gt_text + i * GT_TEXT_MAX, streamed) != 0)) {
+            ESP_LOGW(TAG, "gadget tts: message %d: the streamed text (%u bytes) differs from the whole reply "
+                     "(%u bytes); %d new key(s)", i, (unsigned)streamed, (unsigned)strlen(whole),
+                     s_gt_nkeys[i] - before);
+            /* Show and report the whole text too, not the pieces that arrived. */
+            if (s_turn.texts && strlen(whole) < TEXT_MAX) {
+                strlcpy(s_turn.texts + i * TEXT_MAX, whole, TEXT_MAX);
+                s_turn.msgs[i].len = strlen(whole);
+            }
+        } else {
+            ESP_LOGI(TAG, "gadget tts: message %d: /chat/history matches the streamed text", i);
+        }
+        found = true;
+        break;
+    }
+    cJSON_Delete(root);
+    return found;
+}
+
+/* The finished read, its bytes in s_gt_data: false if it failed or the file
+ * isn't there (yet). */
+static bool gt_take(size_t offset, size_t *len, bool *eof, char *why, size_t why_len)
+{
+    xSemaphoreTake(s_gt_mux, portMAX_DELAY);
+    int status = s_gt_rx.status;
+    bool failed = s_gt_rx.failed, overflow = s_gt_rx.overflow;
+    size_t rx_len = s_gt_rx.len;
+    s_gt_rx.token = 0;
+    bool ok = !failed && !overflow &&
+              (status == 206 || status == 416 || (status == 200 && offset == 0));
+    if (ok) {
+        *len = status == 416 ? 0 : rx_len;
+        memcpy(s_gt_data, s_gt_rx.body, *len);
+        *eof = status != 206 || rx_len < s_gt.want;
+    } else {
+        size_t shown = rx_len < 120 ? rx_len : 120;
+        s_gt_rx.body[shown] = '\0';
+        for (size_t k = 0; k < shown; k++) {
+            if (s_gt_rx.body[k] < 0x20 || s_gt_rx.body[k] >= 0x7f) {
+                s_gt_rx.body[k] = '.';
+            }
+        }
+        snprintf(why, why_len, "status %d, %u bytes%s%s: %s", status, (unsigned)rx_len,
+                 failed ? ", stream failed" : "", overflow ? ", too large" : "",
+                 reinterpret_cast<char *>(s_gt_rx.body));
+    }
+    xSemaphoreGive(s_gt_mux);
+    return ok;
+}
+
+/* Queues the "no speech" notice for message i, sent once the turn is over. */
+static void gt_queue_notice(int i)
+{
+    const char *text = s_turn.texts ? s_turn.texts + i * TEXT_MAX : "";
+    while (*text == ' ' || *text == '\n' || *text == '\r' || *text == '\t') {
+        text++;
+    }
+    size_t n = strlen(text);
+    bool cut = n > GT_NOTICE_TEXT_BYTES;
+    if (cut) {
+        n = whole_chars(text, GT_NOTICE_TEXT_BYTES);
+    }
+    strlcpy(s_gt_notice, GT_NOTICE_HEAD, sizeof(s_gt_notice));
+    size_t at = strlen(s_gt_notice);
+    for (size_t k = 0; k < n && at + 1 < sizeof(s_gt_notice); k++) {
+        char c = text[k];
+        s_gt_notice[at++] = c == '\n' || c == '\r' || c == '\t' ? ' ' : c;
+    }
+    s_gt_notice[at] = '\0';
+    if (cut) {
+        strlcat(s_gt_notice, "\xE2\x80\xA6", sizeof(s_gt_notice));   /* … */
+    }
+}
+
+/* Sends a queued notice once nothing else is going on. On hatch_task. */
+static void gt_send_notice(void)
+{
+    if (!s_gt_notice[0] || s_turn.phase != P_IDLE || !s_connected) {
+        return;
+    }
+    char notice[sizeof(s_gt_notice)];
+    strlcpy(notice, s_gt_notice, sizeof(notice));
+    s_gt_notice[0] = '\0';
+    ESP_LOGI(TAG, "gadget tts: telling Muse the reply wasn't spoken");
+    text_begin(notice);
+}
+
+/* Gives up on speech: the message is shown at reading pace, as without this. */static void gt_to_silent(const char *why)
+{
+    int i = s_gt.msg;
+    s_gt.phase = GT_IDLE;
+    gt_drop_request();
+    if (i < 0 || i != s_turn.tts_msg) {
+        return;
+    }
+    msg_t &m = s_turn.msgs[i];
+    if (s_gt.any_audio) {
+        ESP_LOGW(TAG, "gadget tts: %s; ending the speech here", why);
+        s_turn.mp3_ended = true;
+        return;
+    }
+    ESP_LOGW(TAG, "gadget tts: %s; showing the reply as text", why);
+    gt_queue_notice(i);
+    size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + i * TEXT_MAX) : m.len;
+    m.pcm_start = s_turn.pcm_out;
+    m.pcm_frames = (uint32_t)(shown * MIC_RATE / TEXT_CHARS_PER_S);
+    s_turn.silent = true;
+}
+
+static bool gt_begin(int i)
+{
+    if (s_turn.text || i < 0 || i >= MAX_MSGS || !s_gt_nkeys[i] || !muse_settings_speaker_on() ||
+        !gt_init() || !muse_link_req_ready()) {
+        return false;
+    }
+    gt_drop_request();
+    s_gt.phase = GT_MANIFEST;
+    s_gt.msg = i;
+    s_gt.key = 0;
+    s_gt.deadline_us = now_us() + GT_MANIFEST_WAIT_US;
+    s_gt.next_us = 0;
+    s_gt.nparts = s_gt.part = 0;
+    s_gt.offset = s_gt.skip = 0;
+    s_gt.errors = 0;
+    s_gt.any_audio = false;
+    s_gt.bytes = 0;
+    s_gt.logged_miss = false;
+    s_gt.hist_req = false;
+    s_gt.hist_done = s_turn.msgs[i].len > GT_HIST_MAX_TEXT;   /* its history entry could overrun a frame */
+    s_gt.hist_tries = 0;
+    s_gt.hist_next_us = 0;
+    ESP_LOGI(TAG, "gadget tts: message %d, waiting for %s/%s.json", i, CONFIG_MUSE_GADGET_TTS_DIR,
+             s_gt_keys[i][0]);
+    return true;
+}
+
+static bool gt_manifest(size_t len)
+{
+    if (len >= GT_RX_MAX) {
+        return false;
+    }
+    s_gt_data[len] = '\0';
+    cJSON *root = cJSON_Parse(reinterpret_cast<char *>(s_gt_data));
+    cJSON *files = cJSON_GetObjectItem(root, "files");
+    int n = cJSON_IsArray(files) ? cJSON_GetArraySize(files) : 0;
+    cJSON *chunks = cJSON_GetObjectItem(root, "chunks");
+    if (cJSON_IsNumber(chunks) && chunks->valueint > 0 && chunks->valueint < n) {
+        n = chunks->valueint;
+    }
+    if (n <= 0 || n > GT_MAX_PARTS) {
+        cJSON_Delete(root);
+        return false;
+    }
+    const char *key = s_gt_keys[s_gt.msg][s_gt.key];
+    for (int k = 0; k < n; k++) {
+        const char *name = cJSON_GetStringValue(cJSON_GetArrayItem(files, k));
+        /* Only this reply's own parts, by the expected name: nothing outside the folder. */
+        bool ok = name && !strncmp(name, key, 16) && name[16] == '-' && strlen(name) < sizeof(s_gt.files[0]);
+        for (const char *c = name ? name + 17 : nullptr; ok && *c; c++) {
+            ok = (*c >= '0' && *c <= '9') || *c == '.' || (*c >= 'a' && *c <= 'z');
+        }
+        ok = ok && !strstr(name, "..") && strlen(name) > 21 && !strcmp(name + strlen(name) - 4, ".mp3");
+        if (!ok) {
+            ESP_LOGW(TAG, "gadget tts: manifest part %d has an unexpected name", k);
+            cJSON_Delete(root);
+            return false;
+        }
+        strlcpy(s_gt.files[k], name, sizeof(s_gt.files[0]));
+    }
+    s_gt.nparts = n;
+    cJSON_Delete(root);
+    return true;
+}
+
+static void gt_feed(const uint8_t *data, size_t len)
+{
+    if (s_gt.offset == 0 && len >= 10 && !memcmp(data, "ID3", 3)) {
+        size_t tag = 10 + ((size_t)(data[6] & 0x7f) << 21 | (size_t)(data[7] & 0x7f) << 14 |
+                           (size_t)(data[8] & 0x7f) << 7 | (size_t)(data[9] & 0x7f));
+        if (data[5] & 0x10) {
+            tag += 10;
+        }
+        s_gt.skip = tag;
+    }
+    size_t drop = s_gt.skip < len ? s_gt.skip : len;
+    s_gt.skip -= drop;
+    if (len > drop) {
+        tts_data(data + drop, len - drop);
+        s_gt.any_audio = true;
+        s_gt.bytes += len - drop;
+    }
+}
+
+static void gt_poll(void)
+{
+    if (s_gt.phase == GT_IDLE) {
+        return;
+    }
+    if (s_gt.msg != s_turn.tts_msg) {
+        gt_cancel();
+        return;
+    }
+    int64_t t = now_us();
+    if (s_gt.in_flight) {
+        xSemaphoreTake(s_gt_mux, portMAX_DELAY);
+        bool done = s_gt_rx.done;
+        xSemaphoreGive(s_gt_mux);
+        if (!done) {
+            if (t - s_gt.req_us > GT_REQ_TIMEOUT_US) {
+                ESP_LOGW(TAG, "gadget tts: a read timed out");
+                gt_drop_request();
+                if (s_gt.hist_req) {
+                    s_gt.hist_req = false;
+                    s_gt.hist_done = ++s_gt.hist_tries >= GT_HIST_TRIES;
+                    s_gt.hist_next_us = t + GT_HIST_RETRY_US;
+                } else {
+                    s_gt.errors++;
+                }
+                s_gt.next_us = t + GT_RETRY_US;
+            }
+            return;
+        }
+        s_gt.in_flight = false;
+        size_t len = 0;
+        bool eof = false;
+        char why[200];
+        bool ok = gt_take(s_gt.hist_req || s_gt.phase == GT_MANIFEST ? 0 : s_gt.offset, &len, &eof, why, sizeof(why));
+        if (s_gt.hist_req) {
+            s_gt.hist_req = false;
+            if (ok && gt_history_take(s_gt.msg, len)) {
+                s_gt.hist_done = true;
+            } else if (++s_gt.hist_tries >= GT_HIST_TRIES) {
+                s_gt.hist_done = true;
+                ESP_LOGW(TAG, "gadget tts: message %d not found in /chat/history%s%s", s_gt.msg,
+                         ok ? "" : ": ", ok ? "" : why);
+            } else {
+                s_gt.hist_next_us = t + GT_HIST_RETRY_US;
+            }
+            s_gt.next_us = 0;
+        } else if (s_gt.phase == GT_MANIFEST) {
+            if (ok && gt_manifest(len)) {
+                ESP_LOGI(TAG, "gadget tts: manifest %s.json, %d part(s), %.1fs after the reply",
+                         s_gt_keys[s_gt.msg][s_gt.key], s_gt.nparts,
+                         (GT_MANIFEST_WAIT_US - (s_gt.deadline_us - t)) / 1e6);
+                s_gt.phase = GT_PART;
+                s_gt.part = 0;
+                s_gt.offset = 0;
+                s_gt.errors = 0;
+                s_gt.deadline_us = t + GT_PART_WAIT_US;
+                s_gt.next_us = 0;
+            } else {
+                if (!s_gt.logged_miss) {
+                    s_gt.logged_miss = true;
+                    ESP_LOGI(TAG, "gadget tts: no manifest yet (%s)", ok ? "unreadable manifest" : why);
+                }
+                s_gt.key = (s_gt.key + 1) % s_gt_nkeys[s_gt.msg];
+                s_gt.next_us = t + GT_RETRY_US / s_gt_nkeys[s_gt.msg];
+            }
+        } else if (ok) {
+            gt_feed(s_gt_data, len);
+            s_gt.offset += len;
+            s_gt.errors = 0;
+            if (eof || len == 0) {
+                ESP_LOGI(TAG, "gadget tts: part %d/%d, %u bytes", s_gt.part + 1, s_gt.nparts, (unsigned)s_gt.offset);
+                s_gt.part++;
+                s_gt.offset = 0;
+                s_gt.skip = 0;
+                s_gt.deadline_us = t + GT_PART_WAIT_US;
+                if (s_gt.part >= s_gt.nparts) {
+                    ESP_LOGI(TAG, "gadget tts: all %d part(s), %u bytes of MP3", s_gt.nparts, (unsigned)s_gt.bytes);
+                    s_gt.phase = GT_IDLE;
+                    s_turn.mp3_ended = true;   /* decode() drains it and finishes the message */
+                    return;
+                }
+            }
+            s_gt.next_us = 0;
+        } else if (s_gt.offset == 0) {
+            s_gt.next_us = t + GT_RETRY_US;   /* this part isn't there yet */
+        } else if (++s_gt.errors >= GT_MAX_ERRORS) {
+            ESP_LOGW(TAG, "gadget tts: part %d: %s", s_gt.part + 1, why);
+            gt_to_silent("reading a part kept failing");
+            return;
+        } else {
+            s_gt.next_us = t + GT_RETRY_US;
+        }
+    }
+    if (t >= s_gt.deadline_us) {
+        gt_to_silent(s_gt.phase == GT_MANIFEST ? "no manifest in time" : "a part didn't arrive in time");
+        return;
+    }
+    if (t < s_gt.next_us) {
+        return;
+    }
+    if (s_gt.phase == GT_PART && MP3_BUF - s_turn.mp3_len < GT_READ_LEN + MP3_HOLD) {
+        return;   /* decode() makes room as it plays */
+    }
+    if (s_gt.phase == GT_MANIFEST && !s_gt.hist_done && t >= s_gt.hist_next_us) {
+        if (!gt_history_read()) {
+            s_gt.next_us = t + GT_RETRY_US;   /* Link is down or busy */
+        }
+        return;
+    }
+    char name[40];
+    if (s_gt.phase == GT_MANIFEST) {
+        snprintf(name, sizeof(name), "%s.json", s_gt_keys[s_gt.msg][s_gt.key]);
+    } else {
+        strlcpy(name, s_gt.files[s_gt.part], sizeof(name));
+    }
+    if (!gt_read(name, s_gt.phase == GT_MANIFEST ? 0 : s_gt.offset,
+                 s_gt.phase == GT_MANIFEST ? GT_MANIFEST_LEN : GT_READ_LEN)) {
+        s_gt.next_us = t + GT_RETRY_US;   /* Link is down or busy */
+    }
+}
+
+static void gt_cancel(void)
+{
+    gt_drop_request();
+    s_gt.phase = GT_IDLE;
+}
+
+static bool gt_busy(void)
+{
+    return s_gt.phase != GT_IDLE;
+}
+
+/* Serial ">gtts.probe=NAME": one read of CONFIG_MUSE_GADGET_TTS_DIR/NAME,
+ * printed as "@gtts.probe {...}", to check the route and the folder. */
+struct gt_probe_t {
+    SemaphoreHandle_t done;
+    int status;
+    bool failed;
+    size_t len;
+    char body[GT_RX_MAX + 1];
+};
+
+static void gt_probe_frame(void *ctx, int status, const uint8_t *data, size_t len, bool end)
+{
+    gt_probe_t *p = static_cast<gt_probe_t *>(ctx);
+    if (status < 0) {
+        p->failed = true;
+        xSemaphoreGive(p->done);
+        return;
+    }
+    if (status > 0) {
+        p->status = status;
+    }
+    size_t take = len < sizeof(p->body) - 1 - p->len ? len : sizeof(p->body) - 1 - p->len;
+    memcpy(p->body + p->len, data, take);
+    p->len += take;
+    if (end) {
+        xSemaphoreGive(p->done);
+    }
+}
+
+EXT_RAM_BSS_ATTR static gt_probe_t s_probe;   /* static: a late callback after a timeout still writes somewhere valid */
+static int64_t s_probe_last_id;
+
+/* One blocking read; false on a timeout or a dropped stream. */
+static bool gt_probe_read(const char *name, size_t offset, size_t want, int64_t *ms)
+{
+    gt_probe_t &p = s_probe;
+    if (!p.done) {
+        p.done = xSemaphoreCreateBinary();
+    }
+    if (s_probe_last_id) {
+        muse_link_req_cancel(s_probe_last_id);
+        s_probe_last_id = 0;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    xSemaphoreTake(p.done, 0);
+    p.status = 0;
+    p.failed = false;
+    p.len = 0;
+    p.body[0] = '\0';
+    char url[160], range[48];
+    snprintf(url, sizeof(url), "/fs/raw/%s/%s", CONFIG_MUSE_GADGET_TTS_DIR, name);
+    snprintf(range, sizeof(range), "bytes=%u-%u", (unsigned)offset, (unsigned)(offset + want - 1));
+    const char *headers[] = { "Range", range, nullptr };
+    int64_t id = muse_link_req_ready() ? muse_link_req_open("GET", url, headers, true, gt_probe_frame, &p) : 0;
+    if (!id) {
+        return false;
+    }
+    s_probe_last_id = id;
+    int64_t t0 = now_us();
+    bool got = xSemaphoreTake(p.done, pdMS_TO_TICKS(15000)) == pdTRUE;
+    *ms = (now_us() - t0) / 1000;
+    if (got) {
+        s_probe_last_id = 0;
+    }
+    p.body[p.len] = '\0';
+    return got && !p.failed;
+}
+
+/* Serial ">gtts.readall=NAME": reads the whole file in GT_READ_LEN ranges, as playback does. */
+extern "C" void muse_gadget_tts_readall(const char *name)
+{
+    size_t offset = 0;
+    int reads = 0;
+    int64_t total_ms = 0, ms = 0, worst = 0;
+    EXT_RAM_BSS_ATTR static uint8_t data[GT_READ_LEN + 64];
+    for (;;) {
+        if (!gt_probe_read(name, offset, GT_READ_LEN, &ms)) {
+            printf("@gtts.readall {\"name\":\"%s\",\"error\":\"read failed\",\"offset\":%u,\"status\":%d}\n", name,
+                   (unsigned)offset, s_probe.status);
+            break;
+        }
+        reads++;
+        total_ms += ms;
+        worst = ms > worst ? ms : worst;
+        int st = s_probe.status;
+        if (st != 206 && st != 416 && !(st == 200 && offset == 0)) {
+            printf("@gtts.readall {\"name\":\"%s\",\"error\":\"bad response\",\"offset\":%u,\"status\":%d} %.200s\n",
+                   name, (unsigned)offset, st, s_probe.body);
+            break;
+        }
+        size_t got = st == 416 ? 0 : s_probe.len;
+        memcpy(data, s_probe.body, got < sizeof(data) ? got : sizeof(data));
+        bool eof = st != 206 || got < GT_READ_LEN;
+        if (offset == 0) {
+            printf("@gtts.readall first bytes: %02x %02x %02x %02x\n", got > 0 ? data[0] : 0, got > 1 ? data[1] : 0,
+                   got > 2 ? data[2] : 0, got > 3 ? data[3] : 0);
+        }
+        offset += got;
+        if (eof || got == 0 || reads > 4000) {
+            printf("@gtts.readall {\"name\":\"%s\",\"bytes\":%u,\"reads\":%d,\"eof\":%s,\"ms\":%d,\"avg_ms\":%d,\"worst_ms\":%d}\n",
+                   name, (unsigned)offset, reads, eof ? "true" : "false", (int)total_ms,
+                   (int)(total_ms / reads), (int)worst);
+            break;
+        }
+    }
+    fflush(stdout);
+}
+
+/* Serial ">gtts.raw=PATH": GET /fs/raw/PATH (as display.draw_file sends it,
+ * PATH as given) with Range bytes=0-1023; prints the status and the start. */
+extern "C" void muse_gadget_tts_raw(const char *path)
+{
+    gt_probe_t &p = s_probe;
+    if (!p.done) {
+        p.done = xSemaphoreCreateBinary();
+    }
+    if (s_probe_last_id) {
+        muse_link_req_cancel(s_probe_last_id);
+        s_probe_last_id = 0;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    xSemaphoreTake(p.done, 0);
+    p.status = 0;
+    p.failed = false;
+    p.len = 0;
+    char url[256] = "/fs/raw/";
+    size_t u = strlen(url);
+    while (*path == '/') {
+        path++;
+    }
+    for (const unsigned char *c = (const unsigned char *)path; *c && u + 4 < sizeof(url); c++) {
+        if (isalnum(*c) || strchr("-._~/", *c)) {
+            url[u++] = (char)*c;
+        } else {
+            u += snprintf(url + u, sizeof(url) - u, "%%%02X", *c);
+        }
+    }
+    url[u] = '\0';
+    static const char *const headers[] = { "Range", "bytes=0-1023", nullptr };
+    int64_t id = muse_link_req_ready() ? muse_link_req_open("GET", url, headers, true, gt_probe_frame, &p) : 0;
+    if (!id) {
+        printf("@gtts.raw {\"error\":\"Home Link session not ready\"}\n");
+        fflush(stdout);
+        return;
+    }
+    s_probe_last_id = id;
+    int64_t t0 = now_us();
+    bool got = xSemaphoreTake(p.done, pdMS_TO_TICKS(15000)) == pdTRUE;
+    if (got) {
+        s_probe_last_id = 0;
+    }
+    char shown[201];
+    size_t n = p.len < 200 ? p.len : 200;
+    for (size_t k = 0; k < n; k++) {
+        unsigned char c = (unsigned char)p.body[k];
+        shown[k] = c >= 0x20 && c < 0x7f ? (char)c : '.';
+    }
+    shown[n] = '\0';
+    printf("@gtts.raw {\"url\":\"%s\",\"status\":%d,\"failed\":%s,\"timeout\":%s,\"ms\":%d,\"bytes\":%u,"
+           "\"hex\":\"%02x %02x %02x %02x\"} %s\n",
+           url, p.status, p.failed ? "true" : "false", got ? "false" : "true", (int)((now_us() - t0) / 1000),
+           (unsigned)p.len, p.len > 0 ? (unsigned char)p.body[0] : 0, p.len > 1 ? (unsigned char)p.body[1] : 0,
+           p.len > 2 ? (unsigned char)p.body[2] : 0, p.len > 3 ? (unsigned char)p.body[3] : 0, shown);
+    fflush(stdout);
+}
+
+/* Serial ">gtts.get=PATH": one plain GET of PATH (e.g. /chat/history?limit=1),
+ * no Range; prints the status, the size and the start of the body. */
+extern "C" void muse_gadget_tts_get(const char *path)
+{
+    gt_probe_t &p = s_probe;
+    if (!p.done) {
+        p.done = xSemaphoreCreateBinary();
+    }
+    if (s_probe_last_id) {
+        muse_link_req_cancel(s_probe_last_id);
+        s_probe_last_id = 0;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    xSemaphoreTake(p.done, 0);
+    p.status = 0;
+    p.failed = false;
+    p.len = 0;
+    p.body[0] = '\0';
+    int64_t id = muse_link_req_ready() ? muse_link_req_open("GET", path, nullptr, true, gt_probe_frame, &p) : 0;
+    if (!id) {
+        printf("@gtts.get {\"error\":\"Home Link session not ready\"}\n");
+        fflush(stdout);
+        return;
+    }
+    s_probe_last_id = id;
+    int64_t t0 = now_us();
+    bool got = xSemaphoreTake(p.done, pdMS_TO_TICKS(15000)) == pdTRUE;
+    if (got) {
+        s_probe_last_id = 0;
+    }
+    p.body[p.len] = '\0';
+    for (size_t k = 0; k < p.len; k++) {
+        if (p.body[k] == '\n' || p.body[k] == '\r') {
+            p.body[k] = ' ';
+        }
+    }
+    printf("@gtts.get {\"path\":\"%s\",\"status\":%d,\"failed\":%s,\"timeout\":%s,\"ms\":%d,\"bytes\":%u} %.1500s\n",
+           path, p.status, p.failed ? "true" : "false", got ? "false" : "true",
+           (int)((now_us() - t0) / 1000), (unsigned)p.len, p.body);
+    fflush(stdout);
+}
+
+/* Serial ">gtts.write=MODE" (fswrite | put | post): writes a short test file,
+ * CONFIG_MUSE_GADGET_TTS_DIR/write-probe-MODE.txt, by one route, and prints
+ * the status and reply. Read it back with ">gtts.raw=...". */
+extern "C" void muse_gadget_tts_write(const char *mode)
+{
+    gt_probe_t &p = s_probe;
+    if (!p.done) {
+        p.done = xSemaphoreCreateBinary();
+    }
+    if (s_probe_last_id) {
+        muse_link_req_cancel(s_probe_last_id);
+        s_probe_last_id = 0;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    xSemaphoreTake(p.done, 0);
+    p.status = 0;
+    p.failed = false;
+    p.len = 0;
+    char path[128], url[192], body[256];
+    snprintf(path, sizeof(path), "%s/write-probe-%s.txt", CONFIG_MUSE_GADGET_TTS_DIR, mode);
+    const char *verb;
+    int n;
+    if (!strcmp(mode, "fswrite")) {
+        verb = "POST";
+        strlcpy(url, "/fs/write", sizeof(url));
+        n = snprintf(body, sizeof(body),
+                     "{\"path\":\"%s\",\"text\":\"probe %s\\n\",\"overwrite\":true,\"append\":false,\"create_parent\":true}",
+                     path, mode);
+    } else if (!strcmp(mode, "put") || !strcmp(mode, "post")) {
+        verb = !strcmp(mode, "put") ? "PUT" : "POST";
+        snprintf(url, sizeof(url), "/fs/raw/%s", path);
+        n = snprintf(body, sizeof(body), "probe %s\n", mode);
+    } else {
+        printf("@gtts.write {\"error\":\"mode is fswrite, put or post\"}\n");
+        fflush(stdout);
+        return;
+    }
+    static const char *const json[] = { "content-type", "application/json", nullptr };
+    static const char *const text[] = { "content-type", "text/plain; charset=utf-8", nullptr };
+    int64_t id = muse_link_req_ready()
+                     ? muse_link_req_open(verb, url, !strcmp(mode, "fswrite") ? json : text, false, gt_probe_frame, &p)
+                     : 0;
+    if (!id || !muse_link_req_send(id, body, n, true, 500)) {
+        if (id) {
+            muse_link_req_cancel(id);
+        }
+        printf("@gtts.write {\"mode\":\"%s\",\"error\":\"not sent\"}\n", mode);
+        fflush(stdout);
+        return;
+    }
+    s_probe_last_id = id;
+    int64_t t0 = now_us();
+    bool got = xSemaphoreTake(p.done, pdMS_TO_TICKS(15000)) == pdTRUE;
+    if (got) {
+        s_probe_last_id = 0;
+    }
+    size_t shown = p.len < 300 ? p.len : 300;
+    p.body[shown] = '\0';
+    for (size_t k = 0; k < shown; k++) {
+        if (p.body[k] == '\n' || p.body[k] == '\r') {
+            p.body[k] = ' ';
+        }
+    }
+    printf("@gtts.write {\"mode\":\"%s\",\"verb\":\"%s\",\"url\":\"%s\",\"status\":%d,\"failed\":%s,\"timeout\":%s,\"ms\":%d} %s\n",
+           mode, verb, url, p.status, p.failed ? "true" : "false", got ? "false" : "true",
+           (int)((now_us() - t0) / 1000), p.body);
+    fflush(stdout);
+}
+
+extern "C" void muse_gadget_tts_probe(const char *name)
+{
+    gt_probe_t &p = s_probe;
+    if (!p.done) {
+        p.done = xSemaphoreCreateBinary();
+    }
+    if (s_probe_last_id) {
+        muse_link_req_cancel(s_probe_last_id);
+        s_probe_last_id = 0;
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    xSemaphoreTake(p.done, 0);
+    p.status = 0;
+    p.failed = false;
+    p.len = 0;
+    p.body[0] = '\0';
+    char body[192];
+    int n = snprintf(body, sizeof(body), "{\"path\":\"%s/%s\",\"offset\":0,\"len\":256}",
+                     CONFIG_MUSE_GADGET_TTS_DIR, name);
+    static const char *const headers[] = { "content-type", "application/json", nullptr };
+    int64_t id = muse_link_req_ready() ? muse_link_req_open("POST", "/fs/read", headers, false, gt_probe_frame, &p) : 0;
+    if (!id || !muse_link_req_send(id, body, n, true, 500)) {
+        if (id) {
+            muse_link_req_cancel(id);
+        }
+        printf("@gtts.probe {\"error\":\"Home Link session not ready\"}\n");
+        fflush(stdout);
+        return;
+    }
+    s_probe_last_id = id;
+    int64_t t0 = now_us();
+    bool got = xSemaphoreTake(p.done, pdMS_TO_TICKS(15000)) == pdTRUE;
+    if (got) {
+        s_probe_last_id = 0;
+    }
+    p.body[p.len] = '\0';
+    for (size_t k = 0; k < p.len; k++) {
+        if (p.body[k] == '\n' || p.body[k] == '\r') {
+            p.body[k] = ' ';
+        }
+    }
+    printf("@gtts.probe {\"path\":\"%s/%s\",\"status\":%d,\"failed\":%s,\"timeout\":%s,\"ms\":%d,\"bytes\":%u} %s\n",
+           CONFIG_MUSE_GADGET_TTS_DIR, name, p.status, p.failed ? "true" : "false", got ? "false" : "true",
+           (int)((now_us() - t0) / 1000), (unsigned)p.len, p.body);
+    fflush(stdout);
+}
+#endif /* CONFIG_MUSE_GADGET_TTS */
+
 /* ---- Turn: speech ---- */
 
 static void start_tts(void)
@@ -1593,6 +2634,22 @@ static void start_tts(void)
         if (m.tts != TTS_QUEUED) {
             continue;
         }
+#if CONFIG_MUSE_GADGET_TTS
+        if (gt_begin(i)) {
+            m.tts = TTS_ACTIVE;
+            s_turn.tts_msg = i;
+            s_turn.silent = false;
+            m.pcm_start = s_turn.pcm_out;
+            m.pcm_frames = 0;
+            s_turn.mp3_len = 0;
+            s_turn.mp3_ended = false;
+            s_turn.kbps = 0;
+            s_turn.down_rate = 0;
+            mp3dec_init(&s_turn.dec);
+            show_reply_start(m);
+            return;
+        }
+#endif
         /*
          * Replies are text, shown at reading pace: silence in place of speech
          * paces the captions and ends the turn. To speak them instead, send
@@ -1752,7 +2809,14 @@ static void check_turn(void)
             break;
         }
     }
-    if (t - s_turn.start_us > (text ? TEXT_TURN_CAP_US : TURN_CAP_US)) {
+    int64_t cap_us = text ? TEXT_TURN_CAP_US : TURN_CAP_US;
+#if CONFIG_MUSE_GADGET_TTS
+    /* Spoken replies are synthesised a sentence at a time on the VM: allow for it. */
+    if (gt_busy() || (s_turn.tts_msg >= 0 && !s_turn.silent)) {
+        cap_us += 300 * 1000000LL;
+    }
+#endif
+    if (t - s_turn.start_us > cap_us) {
         ESP_LOGW(TAG, "turn hit the time cap");
         /* A voice turn that waited out the cap on a busy agent got no reply at all. */
         if (!text && !s_turn.nmsgs) {
@@ -2023,6 +3087,22 @@ static bool call_busy(void)
 #endif
 }
 
+/* Local (2026-11-10): text the gadget says itself (muse_hatch_spoken_turn):
+ * posted like a dictated turn, so the reply is spoken. Kept out of the
+ * stretches tests/test_muse_chat_session.py cuts out. */
+static void spoken_begin(uint32_t gen, const char *text)
+{
+    if (!turn_start(gen, false)) {
+        return;
+    }
+    ESP_LOGI(TAG, "gadget's own spoken turn: %u bytes", (unsigned)strlen(text));
+    mark(M_RELEASE);   /* the timing log counts from here, as from a release */
+    send_chat(text, "text", true);
+    if (s_turn.phase == P_WAIT_REPLY) {
+        mark(M_SENT);
+    }
+}
+
 static void handle(const cmd_t &cmd)
 {
     switch (cmd.type) {
@@ -2069,6 +3149,12 @@ static void handle(const cmd_t &cmd)
         if (s_turn.text && s_turn.phase != P_IDLE) {
             turn_fail("CANCELLED");
         }
+        break;
+    case CMD_SPOKEN:
+        if (cmd.gen == s_gen.load()) {
+            spoken_begin(cmd.gen, cmd.text);
+        }
+        free(cmd.text);
         break;
     case CMD_WAKE:   /* only ends hatch_task's resting wait */
         break;
@@ -2137,12 +3223,18 @@ static void hatch_task(void *arg)
         }
         if (s_turn.phase == P_WAIT_REPLY) {
             start_tts();
+#if CONFIG_MUSE_GADGET_TTS
+            gt_poll();
+#endif
             decode();
         }
         if (!s_connected) {
             continue;
         }
         check_turn();
+#if CONFIG_MUSE_GADGET_TTS
+        gt_send_notice();
+#endif
 
         int64_t t = now_us();
         if (t - s_conn.last_rx_us > DEAD_US) {
@@ -2244,6 +3336,25 @@ extern "C" void muse_hatch_turn_begin(void)
     xStreamBufferReset(s_in);
     drain_out();
     post(CMD_BEGIN, gen);
+}
+
+extern "C" void muse_hatch_spoken_turn(char *text)
+{
+    uint32_t gen = ++s_gen;
+    xStreamBufferReset(s_in);
+    drain_out();
+    cmd_t cmd{ CMD_SPOKEN, gen, text };
+    if (!s_cmds || xQueueSend(s_cmds, &cmd, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        free(text);
+        /* The voice task waits on this turn's events: end it for them. */
+        ev_t ev = {};
+        ev.type = MUSE_HATCH_EV_ERROR;
+        ev.gen = gen;
+        strlcpy(ev.text, "BUSY", sizeof(ev.text));
+        if (s_events) {
+            xQueueSend(s_events, &ev, pdMS_TO_TICKS(100));
+        }
+    }
 }
 
 extern "C" void muse_hatch_turn_audio(const int16_t *pcm, size_t frames)

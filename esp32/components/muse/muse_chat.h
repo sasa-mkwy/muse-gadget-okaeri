@@ -147,6 +147,14 @@ void muse_hatch_text_turn(char *text);
 void muse_hatch_text_cancel(void);
 
 /*
+ * Local (2026-11-10): sends `text` (malloc'd; freed here) as a spoken turn, as
+ * if it were said: the reply comes back as a voice turn's does, through
+ * muse_hatch_turn_event()/_read(), for the voice task to play. For turns the
+ * gadget starts itself (muse_presence.h). Ends any turn in progress.
+ */
+void muse_hatch_spoken_turn(char *text);
+
+/*
  * Prints one "@chat" line per call (more if `text` is long): the type, then the
  * printf-style `fields` (JSON members, or NULL), then `text` escaped (or none).
  */

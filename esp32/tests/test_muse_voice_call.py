@@ -298,6 +298,21 @@ class VoiceCallCore(unittest.TestCase):
             'device': 'mcu-wearable', 'proactive_greeting_enabled': False})
         self.assertEqual(json.loads(self.run_mode('admission', 'a"b', 'x\\y', 0))['device_id'], 'x\\y')
 
+    def test_admission_record_thread(self):
+        # Local: a chat id set on the device routes the call to that chat;
+        # empty leaves the record exactly as without one (the main chat).
+        call_id = '0f0e0d0c-0b0a-4908-8706-050403020100'
+        thread = '11111111-2222-4333-8444-555555555555'
+        self.assertEqual(json.loads(self.run_mode('admission', call_id, 'homelink-00a1b2', 0, thread)), {
+            'type': 'hatch.voice.call.start', 'call_id': call_id, 'call_media_type': 'audio',
+            'device': 'mcu-wearable', 'device_id': 'homelink-00a1b2', 'thread_id': thread,
+            'proactive_greeting_enabled': False})
+        self.assertEqual(self.run_mode('admission', call_id, 'homelink-00a1b2', 1, ''),
+                         self.run_mode('admission', call_id, 'homelink-00a1b2', 1))
+        self.assertEqual(json.loads(self.run_mode('admission', call_id, '', 0, thread)), {
+            'type': 'hatch.voice.call.start', 'call_id': call_id, 'call_media_type': 'audio',
+            'device': 'mcu-wearable', 'thread_id': thread, 'proactive_greeting_enabled': False})
+
     def test_end_call_body(self):
         wall = 1791527758123
         body = json.loads(self.run_mode('endcall', 'call-1', 'thread-1', wall, 61500))
@@ -365,9 +380,9 @@ class VoiceCallSession(unittest.TestCase):
              str(cls.binary)],
         ])
 
-    def run_case(self, name):
+    def run_case(self, name, env=None):
         result = subprocess.run([str(self.binary), str(self.CASES.index(name))], capture_output=True, text=True,
-                                env=ENV)
+                                env={**ENV, **(env or {})})
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
         return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -497,6 +512,19 @@ class VoiceCallSession(unittest.TestCase):
         # gate is read at that press, before any call has begun.
         self.run_case('ptt_startup')
 
+    def test_set_chat_goes_into_the_admission_record(self):
+        # Local: begin_call reads the chat set on the device into the record
+        # it opens the call with, ahead of the capability offer.
+        thread = '11111111-2222-4333-8444-555555555555'
+        ops = self.run_case('happy', env={'MUSE_TEST_CALL_THREAD': thread})
+        media = ops[0]
+        self.assertEqual(media['op'], 'media')
+        first, offer = media['body'].splitlines()
+        record = json.loads(first)
+        self.assertEqual((record['type'], record['thread_id'], record['device_id']),
+                         ('hatch.voice.call.start', thread, 'homelink-00a1b2'))
+        self.assertEqual(json.loads(offer), {'type': 'hatch.voice.capability.offer', 'end_call_stop': 1})
+
     def test_happy_path_and_hang_up(self):
         ops = self.run_case('happy')
         media = ops[0]
@@ -512,6 +540,7 @@ class VoiceCallSession(unittest.TestCase):
         self.assertEqual(record['call_id'], call_id)
         self.assertEqual((record['type'], record['device'], record['device_id']),
                          ('hatch.voice.call.start', 'mcu-wearable', 'homelink-00a1b2'))
+        self.assertNotIn('thread_id', record)   # local: no chat set, the main chat
         appends = [o for o in ops if o['op'] == 'send' and o['body']]
         self.assertEqual(len(appends), 25)
         for op in appends:

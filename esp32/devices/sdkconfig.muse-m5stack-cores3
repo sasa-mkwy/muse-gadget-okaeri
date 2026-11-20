@@ -53,3 +53,19 @@ CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
 # Keep the BSP's SPI transfer allocation and our LVGL buffers small.
 CONFIG_BSP_LCD_DRAW_BUF_HEIGHT=10
 CONFIG_BSP_LCD_DRAW_BUF_DOUBLE=y
+
+# Local: Japanese captions (Unifont)
+CONFIG_MUSE_CJK_FONT=y
+# Local: DotGothic16 for CJK captions, Unifont behind it (OFL 1.1)
+CONFIG_MUSE_CJK_FONT_DOTGOTHIC=y
+# Local: speak replies from MP3s the VM bridge prepares (components/muse/Kconfig)
+CONFIG_MUSE_GADGET_TTS=y
+CONFIG_MUSE_GADGET_TTS_DIR="workspace/gadget-tts"
+# Local: hear nearby phones' BLE advertisements (components/muse/muse_presence.c)
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+# Local experiment: a BLE keypad (MK321BT) as buttons (components/muse/muse_hidkey.c).
+# Two links (phone + keypad), and room for its bond beside the phone's.
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
+CONFIG_BT_NIMBLE_MAX_BONDS=5

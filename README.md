@@ -1,99 +1,131 @@
-<!--
-Copyright (c) Meta Platforms, Inc. and affiliates.
+# Muse-Gadget "OKAERI"
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+**Unofficial** mod of Meta's [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
+for the **M5Stack CoreS3 SE**: spoken replies, an "okaeri" (welcome back)
+greeting when you come home to your room, and a BLE keypad as extra buttons.
+Not made or endorsed by Meta. The original SDK README is in
+[`README.sdk.md`](README.sdk.md).
 
-    http://www.apache.org/licenses/LICENSE-2.0
+---
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
--->
+Meta の Muse Gadget SDK を改造した、**非公式の自作ファーム**です。Meta 公式のものではありません。
+「おかえり」は、部屋に戻ってきたときに Muse が声をかけてくれる機能の名前から取りました。
 
-# Muse Gadgets
+## 対象
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/images/muse-gadgets-dark.png">
-    <img src=".github/images/muse-gadgets-light.png" width="900" alt="Muse gadgets: a Waveshare round AMOLED, an M5Stack StickS3, Muse Home Link, a Raspberry Pi and a Seeed reTerminal e-ink display">
-  </picture>
-</p>
+- **M5Stack CoreS3 SE** で動作を確かめています（`tools/muse/board.sh build cores3`）。
+- ほかの機種で使う場合は、自己責任でお願いします。
+- 土台は上流 SDK のコミット [`463bd2a`](https://github.com/facebookincubator/muse-gadget-sdk/commit/463bd2a05380fea4211b0099ad0f70933c108b20)（2026-11 時点）です。
+- **元に戻すには**: 動かなくなったら、公式のファームを焼き直せば戻ります（[web flasher](web-flasher/README.md) など）。
 
-Muse gadgets are open source devices you build yourself. Program an
-off-the-shelf ESP32 board or set up a Raspberry Pi with our device SDKs, then
-connect Muse to your displays, buttons, sensors, actuators, and whatever else
-you've got lying on your workbench.
+## できること（上流 SDK との違い）
 
-We open sourced the SDKs and firmware here. It's built by hackers, for hackers,
-just for fun. Side effects of tinkering may include bricked boards, voided
-warranties, brownouts, or bankruptcies. Proceed at your own risk!
+### 1. 返事を声で読み上げる（VM 側の準備が必要）
 
-| | |
+Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GADGET_TTS`、CoreS3 の設定では有効）。
+**音声ファイルは同梱していません。** VM 側で、次の「レシピ」の形に合わせて MP3 を用意してください。
+用意がないときは、これまでどおり字幕だけを表示します。
+
+#### レシピ（VM 側で用意するもの）
+
+置き場所は、VM のユーザーのホームから見た `workspace/gadget-tts/` です（`CONFIG_MUSE_GADGET_TTS_DIR` で変更できます）。
+
+| ファイル | 中身 |
 |---|---|
-| [**ESP32 Device SDK**](esp32) | Connect your ESP32 board to Muse through our open source SDK. Throw in a screen to show images, add audio in and out, or wire up other sensors. |
-| [**Linux Device SDK**](linux) | Turn that spare Raspberry Pi or Linux box into a Muse gadget. Hack in your own commands to let Muse handle sysadmin chores or your Home Assistant setup. |
-| [**Muse Gadgets Test**](android/musegadgetstest) ([iPhone](ios/musegadgetstest)) | Stream your phone's camera, or a clip, to an ESP32 gadget's screen over Wi-Fi: H.264 or VP8 decoded on the board, 30 fps on the round 466 px boards. [`protocols/VIDEO.md`](protocols/VIDEO.md) explains how. |
+| `<key>.json` | マニフェスト。`{"chunks": N, "files": ["<key>-0.mp3", "<key>-1.mp3", ...]}`。最初に置く |
+| `<key>-<n>.mp3` | 返事の音声を、文ごとなどに分けたもの。できたものから置く |
 
-Before you flash or pair a gadget, get an
-[SDK token](https://gadgets.muse.ai/settings/sdk-tokens) and review the
-[Gadget SDK Terms](https://gadgets.muse.ai/sdk-terms). Every gadget needs a
-token to pair.
+- `<key>` は、返事の本文（UTF-8）を整えてから SHA-256 を取り、その先頭 16 桁（16 進、小文字）にします。
+  - 整え方: CRLF を LF にし、前後の空白（ASCII の空白と全角スペース U+3000）を取り除く。
+- どのファイルも、一時ファイルに書いてから名前を変えて置いてください（書きかけを読まれないように）。
+- MP3 のサンプリングレートは問いません（本体で変換します）。最大 48 個まで。
+- 本体は、声で話しかけたターンの返事が来ると、マニフェストを最大 3 分待ちます。
+  見つからなければ字幕だけにして、Muse に「【M5Stack】声が届きませんでした：（返事の書き出し）」と送ります。
+- 本体は Home Link の `GET /fs/raw/<path>` で読みます（ガジェットの権限では VM に書き込めないため、作る側は VM 上のプログラムになります）。
+- 音声合成エンジンは自由です。作者は Irodori-TTS を使っています。
 
-ESP32 and Linux gadgets pair with the Muse app on iOS and Android, via
-Settings > Devices. Turn on Developer mode there first, then look for devices
-prefixed with "MuseGadget".
-Each directory has a `README.md` to get started and an `AGENTS.md` for coding
-agents like [Muse Code](https://developer.meta.com/ai/lp/muse-code/).
+### 2. 「おかえり」（在室センサー）
 
-For battery-input power profiling, see the [porting recipe](esp32/docs/power/README.md).
-The opt-in diagnostic core is board-neutral; boards supply its hooks and state
-matrices, and [power_sweep.py](esp32/tools/power/power_sweep.py) drives the
-USB-free sweep. The isolated diagnostic does not pair or need an SDK token;
-fixture safety and explicit hardware authorization still come first, as the
-[PPK2 rules](esp32/docs/power/ppk2.md) describe.
+家の Wi-Fi につながっている間、近くの Android スマホが出す BLE の信号（Google のサービスデータ `0xFCF1`）の強さを見ます。
+2 時間以上いなかったあとで部屋に戻ってくると、Muse に一言送り、Muse の返事を再生します。
 
-## Community
+- 端末の ID やアドレスは保存しません（アドレスは 1 分ほどで変わる、誰とも結びつかないものです）。
+- 1 日 3 回まで、2 時から 7 時までは声をかけません。
+- Muse に送る文面: 「【M5Stack】在室センサー：<名前>が部屋に戻ってきました（約N時間ぶり）」
+  - `<名前>` は `CONFIG_MUSE_PRESENCE_NAME`（`idf.py menuconfig` > Muse）で変えられます。空なら「持ち主」。
+- **電波の強さのしきい値は、作者の部屋に合わせた値です。**
+  `esp32/components/muse/muse_presence_core.h` の `MUSE_PC_STRONG_DBM`（-72）と `MUSE_PC_NEAR_DBM`（-80）を、自分の部屋で測って調整してください。
+  `>presence.log=1` で、毎回の強さがログに出ます。
 
-Meet other hackers who are building and customizing Muse gadgets in our
-community [Discord](https://discord.gg/3bhjCkZdd6). Get inspired, support each
-other, and share what you make.
+#### 設定（シリアルコンソールから、行頭に `>` を付けて送る）
 
-## License
+```
+>presence.home=自分の家のWi-FiのSSID
+>presence=1
+>presence
+```
 
-Muse Gadgets is licensed under the Apache License, Version 2.0, found in
-[`LICENSE`](LICENSE), except for these third-party files, which keep their
-upstream licenses:
+- `presence.home` は本体の NVS に保存されます。ファームには入りません。
+- `>presence.greet` で、すぐに挨拶を試せます。
 
-| Path | Upstream | License |
+### 3. BLE キーパッド（オマケ）
+
+市販の BLE キーパッドを、本体のボタンの代わりに使えます。MK321BT（3 キー）で確かめています。
+キーパッド側で、3 つのキーに F17・F18・F19 を割り当ててください。
+
+| キー | 短く押す | 長押し |
 |---|---|---|
-| [`esp32/components/minimp3/include/minimp3.h`](esp32/components/minimp3) | [lieff/minimp3](https://github.com/lieff/minimp3) | CC0-1.0, see [`LICENSE`](esp32/components/minimp3/LICENSE) |
-| [`esp32/components/muse/boards/ostb_echoear_display_init.h`](esp32/components/muse/boards/ostb_echoear_display_init.h) | [78/xiaozhi-esp32 ESP-VoCat panel sequence](https://github.com/78/xiaozhi-esp32/blob/0d576d3d4c049c6f55eaf879725dc23e516511b4/main/boards/espressif/esp-vocat/esp_vocat.cc) | MIT, retained in the file header |
-| JD9853A initialization sequence in [`board_seeed_xiao_s3_147.c`](esp32/components/muse/boards/board_seeed_xiao_s3_147.c) | [Seeed-Studio/Seeed_GFX2](https://github.com/Seeed-Studio/Seeed_GFX2) | MIT, see [`Seeed_GFX2.txt`](esp32/devices/licenses/Seeed_GFX2.txt) |
-| [`esp32/components/muse/boards/viewe_smartring_display_init.h`](esp32/components/muse/boards/viewe_smartring_display_init.h) | [VIEWESMART/smartring_plus](https://github.com/VIEWESMART/smartring_plus) panel sequence | Apache-2.0 under VIEWE's copyright, in the file header |
-| [`esp32/main/pixel_font.c`](esp32/main/pixel_font.c) | Adafruit GFX `glcdfont.c` | BSD-2-Clause, in the file header |
-| [`esp32/components/muse/fonts/`](esp32/components/muse/fonts) | GNU Unifont 16.0.04, Noto Sans SC, and Montserrat Medium via LVGL, subsets (see its README) | SIL Open Font License 1.1 (Unifont also GPL-2.0+ with the font embedding exception) |
-| [`esp32/components/muse/eink/fonts/montserrat.ttf`](esp32/components/muse/eink/fonts) | Montserrat Medium, via LVGL v9.5.0 | SIL Open Font License 1.1 |
-| [`esp32/components/muse/eink/fonts/unscii.ttf`](esp32/components/muse/eink/fonts) | unscii-8 | Public domain |
-| [`esp32/components/muse/eink/fonts/symbols.ttf`](esp32/components/muse/eink/fonts) | Font Awesome 5 Free, via LVGL v9.5.0 | SIL Open Font License 1.1 (icons CC BY 4.0) |
-| [`esp32/main/epd_ssd1677.c`](esp32/main/epd_ssd1677.c) | Seeed-reTerminal-E10xx-Firmware's SSD1677 refresh sequence | MIT, retained in the file header |
-| [`esp32/components/tinyh264/src`](esp32/components/tinyh264) | the Android Open Source Project's H.264 decoder, via [udevbe/tinyh264](https://github.com/udevbe/tinyh264) | Apache-2.0, AOSP's copyright, see [`LICENSE`](esp32/components/tinyh264/LICENSE) |
-| [`esp32/components/libvpx_vp8/src`](esp32/components/libvpx_vp8) | [libvpx](https://chromium.googlesource.com/webm/libvpx) v1.16.0's VP8 decoder, trimmed | BSD-3-Clause, the WebM Project authors' copyright, see [`LICENSE`](esp32/components/libvpx_vp8/LICENSE), with Google's patent grant in [`PATENTS`](esp32/components/libvpx_vp8/PATENTS) |
+| F17 | 画面を消す／点ける | 話しかける（本体の話すボタンと同じ） |
+| F18 | 返事を止める | 最後の返事をもう一度再生 |
+| F19 | 音量 +10 | 押している間、音量 -10 ずつ（10 まで） |
 
-Dependencies fetched at build time are under their own licenses: ESP-IDF
-components (into `esp32/managed_components/`), and the simulator's LVGL and
-SDL (listed in [`esp32/simulator/THIRD_PARTY.md`](esp32/simulator/THIRD_PARTY.md)).
+- 画面が消えているとき、F18・F19 を短く押すと画面が点くだけ、長押しすると点いてそのまま長押しの動作をします。
+- MK321BT の場合、設定ツールの出力モードは「継続」にしてください（「一次」だと長押しが効きません）。
+- ペアリング: キーパッドをペアリングモードにして `>keys.pair`。解除は `>keys.forget`、状態は `>keys`。
+- 再接続は、家の Wi-Fi（`presence.home`）につながっている間だけ行います。
 
-The Apache License does not cover the [Jollybot avatar](esp32/avatar).
+### 4. 日本語の字幕
 
-Muse Gadgets Test's sample clips aren't in this repository: the app fetches a few
-seconds of the Blender Foundation's open movies (CC BY 3.0) when one is
-played, and shows their credits.
+字幕の日本語を、Fontworks の [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) で表示します（`CONFIG_MUSE_CJK_FONT_DOTGOTHIC`）。
+DotGothic16 にない字は、上流 SDK の Unifont で表示します。
 
-Muse Gadgets Test can use x264 (GPL-2.0) on the phone; this repository carries none
-of its code. An APK or iPhone app you build with it is under the GPL
-([`android/musegadgetstest/README.md`](android/musegadgetstest/README.md),
-[`ios/musegadgetstest/README.md`](ios/musegadgetstest/README.md)).
+### 5. 通話の宛先チャット
+
+リアルタイム通話（上流 SDK の試験機能）を、指定したチャットにつなげられます。
+`>call.thread=<チャットのUUID>` で本体の NVS に保存します。空にすると、アカウントのメインのチャットになります。
+UUID はファームに入りません。
+
+> **未確認**: 作者の住む日本では、まだ Muse の通話が使えません。そのため、この節の機能と、
+> 通話中のキーパッド操作（F18 で返事を止める・もう一度再生する）は、実際の通話では試せていません。
+
+## アバター
+
+アバター（顔の画像）は同梱していません。上流 SDK の手順（[`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)、`tools/muse/avatar.py`）で、
+`esp32/components/muse/avatar/` に自分のアバターを入れてください。
+
+## ビルドと書き込み
+
+上流 SDK と同じです（[`esp32/README.md`](esp32/README.md)）。
+
+```
+cd esp32
+tools/muse/board.sh build cores3
+tools/muse/board.sh flash cores3
+```
+
+- SDK トークンは、各自で [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) から取得してください。このリポジトリには入っていません。
+- 書き込みで NVS（Wi-Fi やペアリングの情報）は消えません。`erase-flash` をすると消えます。
+
+## 変更したファイル
+
+上流 SDK から変えたファイルと、加えたファイルの一覧は [`CHANGES-okaeri.md`](CHANGES-okaeri.md) にあります。
+変更した箇所には、ソース中に `Local:` / `local` と書いたコメントを付けています。
+
+## ライセンス
+
+- 上流 SDK と同じく、[Apache License 2.0](LICENSE) です。著作権表示は上流のものを残しています。
+- 上流 SDK に含まれる他者のファイルのライセンスは、[`README.sdk.md`](README.sdk.md#license) のとおりです。
+- 加えたフォント: DotGothic16（Copyright 2020 The DotGothic16 Project Authors）は SIL Open Font License 1.1 です。
+  全文は [`esp32/components/muse/fonts/OFL-DotGothic16.txt`](esp32/components/muse/fonts/OFL-DotGothic16.txt) にあります。
+  `lv_font_conv` で 16 px のビットマップに変換したものを同梱しています。
+- 「Muse」は Meta の名称です。このリポジトリは Meta とは関係がありません。

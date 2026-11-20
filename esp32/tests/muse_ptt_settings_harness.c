@@ -34,6 +34,8 @@ esp_err_t nvs_set_u8(nvs_handle_t h,const char *key,uint8_t v) {
     assert(h==1 && !strcmp(key,"voice_notes")); saved=true; value=v; return ESP_OK;
 }
 esp_err_t nvs_commit(nvs_handle_t h) { assert(h==1); ++commits; return ESP_OK; }
+/* Local: only the call chat setting erases a key; this harness never sets it. */
+esp_err_t nvs_erase_key(nvs_handle_t h,const char *key) { (void)h;(void)key; assert(!"unexpected erase"); return ESP_FAIL; }
 SemaphoreHandle_t xSemaphoreCreateMutex(void) { return (void *)1; }
 static void changed(muse_setting_t what) { assert(what==MUSE_SETTING_VOICE_NOTES); ++notices; }
 int main(int argc,char **argv) {

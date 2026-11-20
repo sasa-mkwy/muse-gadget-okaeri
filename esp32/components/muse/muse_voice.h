@@ -66,6 +66,11 @@ void muse_voice_request_chirp(void);
 /* Runs muse_audio_loopback_test() at the current volume (when idle); results go to the log. */
 void muse_voice_request_loopback(void);
 
+/* Local (BLE keypad): stop the reply being said or waited for (no recording
+ * follows); play the last reply's speech again (only between turns). */
+void muse_voice_request_stop_reply(void);
+void muse_voice_request_replay(void);
+
 /* Bench test: decodes and plays a built-in MP3 reply. */
 void muse_voice_request_mp3test(void);
 

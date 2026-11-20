@@ -30,7 +30,9 @@
  *                        wifi.forget (=ssid forgets that one, bare forgets all
  *                        saved networks), hatch.host, hatch.vm, hatch.token,
  *                        hatch.token+ (append chunk), hatch.test, volume,
- *                        mic_gain, brightness, sleep
+ *                        mic_gain, brightness, sleep,
+ *                        call.thread (local: the chat UUID calls go to;
+ *                        bare clears it)
  *   STATUS (read/notify) JSON snapshot; notifies a short result after each CMD
  *
  * Both require an encrypted, MITM-protected link: the phone pairs with the

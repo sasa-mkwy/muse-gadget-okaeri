@@ -28,6 +28,8 @@
 
 #include "muse_chat.h"
 #include "muse_link.h"
+#include "muse_presence.h"
+#include "muse_hidkey.h"
 #include "muse_settings.h"
 #include "muse_state.h"
 #include "muse_voice.h"
@@ -157,6 +159,17 @@ static void run_command(char *cmd)
         if (muse_settings_set_hatch_token(v, cmd[11] == '+') != ESP_OK) {
             res = "error: token too long";
         }
+    } else if (!strcmp(cmd, "call.thread")) {
+        /* Local: the chat calls go to (a UUID); bare "call.thread=" goes back to the main chat. */
+        if (muse_settings_set_call_thread(v) != ESP_OK) {
+            res = "error: not a chat id (UUID)";
+        }
+    } else if (!strncmp(cmd, "presence", 8) && (!cmd[8] || cmd[8] == '.')) {
+        /* Local: "welcome back" when the owner returns to the room (muse_presence.h). */
+        res = muse_presence_command(cmd + 8, v);
+    } else if (!strncmp(cmd, "keys", 4) && (!cmd[4] || cmd[4] == '.')) {
+        /* Local experiment: a BLE keypad's keys in the log (muse_hidkey.h). */
+        res = muse_hidkey_command(cmd + 4, v);
     } else if (!strcmp(cmd, "hatch.test")) {
         muse_hatch_test();
     } else if (!strcmp(cmd, "test.loopback")) {
@@ -175,8 +188,8 @@ static void run_command(char *cmd)
         res = "error: unknown command or bad value";
     }
 
-    /* Never echo secrets back. */
-    bool secret = !strcmp(cmd, "wifi.pass") || !strncmp(cmd, "hatch.token", 11);
+    /* Never echo secrets back (nor the chat id, kept out of logs). */
+    bool secret = !strcmp(cmd, "wifi.pass") || !strncmp(cmd, "hatch.token", 11) || !strcmp(cmd, "call.thread");
     snprintf(s_last, sizeof(s_last), "%s: %s", cmd, res);
     ESP_LOGI(TAG, "cmd %s%s%s -> %s", cmd, secret ? "" : "=", secret ? "" : v, res);
     muse_state_poke();

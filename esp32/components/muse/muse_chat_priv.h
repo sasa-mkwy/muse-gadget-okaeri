@@ -78,11 +78,17 @@ static inline void muse_chat_reject(muse_chat_rejected_t *rejected, const char *
  * Typed turns leave it out. */
 #define MUSE_CHAT_SPOKEN_DEVICE "mcu-wearable"
 
+/* Local: the file name marks a voice note as sent by this gadget, since the
+ * agent can't otherwise tell it from a phone's (both arrive as voice_note*.wav).
+ * The agent sees the saved file's name (with a "-N" suffix added); Muse drops
+ * a voice note's message text, so a marker there never arrives (2026-11-09). */
+#define MUSE_HATCH_NOTE_FILENAME "m5stack_voice_note.wav"
+
 /* A voice note is a POST /chat/stream body: NOTE_HEAD, a base64 WAV, NOTE_TAIL. */
 #define MUSE_HATCH_NOTE_HEAD \
     "{\"message\":\"\",\"output_modality\":\"text\",\"device\":\"" MUSE_CHAT_SPOKEN_DEVICE "\"," \
     "\"items\":[{\"type\":\"file\"," \
-    "\"mime_type\":\"audio/wav\",\"filename\":\"voice_note.wav\",\"data_base64\":\""
+    "\"mime_type\":\"audio/wav\",\"filename\":\"" MUSE_HATCH_NOTE_FILENAME "\",\"data_base64\":\""
 #define MUSE_HATCH_NOTE_TAIL "\"}]}"
 #define MUSE_HATCH_WAV_HEADER 44
 

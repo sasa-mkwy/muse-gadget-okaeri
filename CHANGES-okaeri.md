@@ -1,0 +1,38 @@
+# Changes from the upstream Muse Gadget SDK
+
+This repository modifies [facebookincubator/muse-gadget-sdk](https://github.com/facebookincubator/muse-gadget-sdk)
+at commit `463bd2a05380fea4211b0099ad0f70933c108b20`. As the Apache License 2.0
+(section 4) asks, here are the files changed or added. Inside the sources,
+the changes are marked with `Local:` / `local` comments.
+
+上流 SDK（コミット `463bd2a`）から変更・追加したファイルの一覧です。
+
+## Added (追加)
+
+| File | What |
+|---|---|
+| `README.md` | This mod's README (the upstream one moved to `README.sdk.md`) |
+| `CHANGES-okaeri.md` | This list |
+| `esp32/components/muse/muse_presence.c`, `.h` | "okaeri" (welcome back): BLE presence and the greeting |
+| `esp32/components/muse/muse_presence_core.c`, `.h` | Presence logic without ESP-IDF (host-tested) |
+| `esp32/components/muse/muse_hidkey.c`, `.h` | BLE HID keypad as buttons (F17 / F18 / F19) |
+| `esp32/components/muse/fonts/muse_font_cjk_dotgothic_16.c` | DotGothic16 converted to a 16 px LVGL font |
+| `esp32/components/muse/fonts/OFL-DotGothic16.txt` | DotGothic16's license (SIL OFL 1.1) |
+| `esp32/tests/muse_presence_core_harness.c`, `test_muse_presence_core.py` | Host tests for the presence logic |
+
+## Modified (変更)
+
+| File | What |
+|---|---|
+| `README.md` → `README.sdk.md` | Upstream README, moved unchanged |
+| `esp32/components/muse/CMakeLists.txt` | Builds the added sources and the DotGothic16 font |
+| `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_PRESENCE_NAME` |
+| `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h`, `muse_chat_priv.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself |
+| `esp32/components/muse/muse_voice.c`, `.h` | Greeting turns; keypad stop / replay; keeping the last reply |
+| `esp32/components/muse/muse_voice_call.cpp`, `.h`, `muse_voice_call_core.c`, `.h` | Calls can go to a chosen chat (`call.thread`, set on the device) |
+| `esp32/components/muse/muse_app.c`, `muse_ble.c`, `.h` | Starting presence and the keypad; their BLE commands |
+| `esp32/components/muse/muse_input.c`, `.h` | Serial commands (`presence...`, `keys...`); keypad screen sleep / wake |
+| `esp32/components/muse/muse_settings.c`, `.h` | `call.thread` setting, kept in NVS |
+| `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont behind it |
+| `esp32/devices/sdkconfig.muse-m5stack-cores3` | Japanese captions, spoken replies, BLE observer / central for presence and the keypad |
+| `esp32/tests/*` (other files listed by `git diff 463bd2a --stat`) | Test fakes and expectations updated for the above |

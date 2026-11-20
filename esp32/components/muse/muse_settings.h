@@ -89,3 +89,11 @@ void muse_settings_set_hatch_host(const char *host);
 void muse_settings_set_hatch_vm(const char *vm);
 /* append=true adds to the stored token (for chunked BLE writes). */
 esp_err_t muse_settings_set_hatch_token(const char *token, bool append);
+
+/* Local: the chat (its UUID) voice calls go to; "" = the account's main chat.
+ * Set on the device only ("call.thread=" over BLE or serial), never in source.
+ * The setter takes "" or a UUID and refuses anything else (ESP_ERR_INVALID_ARG). */
+#define MUSE_THREAD_MAX 36
+bool muse_settings_thread_id_valid(const char *id);
+void muse_settings_call_thread(char out[MUSE_THREAD_MAX + 1]);
+esp_err_t muse_settings_set_call_thread(const char *id);

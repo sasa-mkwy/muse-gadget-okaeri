@@ -551,6 +551,20 @@ static const lv_font_t *font_pick(const lv_font_t *full, const lv_font_t *compac
 #if CONFIG_MUSE_CJK_FONT_NOTO
 LV_FONT_DECLARE(muse_font_cjk_noto_16)
 #define CJK_FONT muse_font_cjk_noto_16
+#elif CONFIG_MUSE_CJK_FONT_DOTGOTHIC
+/* Local: DotGothic16, and Unifont behind it for what it lacks (cjk_font()). */
+LV_FONT_DECLARE(muse_font_cjk_dotgothic_16)
+LV_FONT_DECLARE(muse_font_cjk_16)
+static lv_font_t *cjk_font(void)
+{
+    static lv_font_t f;
+    if (!f.get_glyph_dsc) {
+        f = muse_font_cjk_dotgothic_16;
+        f.fallback = &muse_font_cjk_16;
+    }
+    return &f;
+}
+#define CJK_FONT (*cjk_font())
 #elif CONFIG_MUSE_CJK_FONT
 LV_FONT_DECLARE(muse_font_cjk_16)
 #define CJK_FONT muse_font_cjk_16

@@ -157,6 +157,13 @@ const char *muse_voice_call_device_id(void)
     return "homelink-00a1b2";
 }
 
+void muse_voice_call_thread_id(char *out, size_t cap)
+{
+    /* Local: unset (the main chat, as before) unless a test names a chat. */
+    const char *thread = getenv("MUSE_TEST_CALL_THREAD");
+    strlcpy(out, thread ? thread : "", cap);
+}
+
 /* ---- The session ---- */
 
 struct op_t {

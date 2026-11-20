@@ -83,5 +83,9 @@ void muse_input_set_console_hook(bool (*hook)(const char *line));
 /* LVGL microphone press/release edges; handled by the existing input task. */
 void muse_input_touch_talk(bool pressed);
 
+/* Local (BLE keypad): toggle screen sleep, or with wake_only just wake it
+ * (from the input task's next poll). */
+void muse_input_keypad_sleep(bool wake_only);
+
 /* Plays the goodbye animation and powers off (from the input task). */
 void muse_input_request_power_off(void);

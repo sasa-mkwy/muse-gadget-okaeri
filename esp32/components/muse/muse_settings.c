@@ -27,6 +27,7 @@
 #include "sdkconfig.h"
 
 #include "muse_link.h"
+#include "muse_voice_call.h"
 
 static const char *TAG = "muse_settings";
 
@@ -47,6 +48,7 @@ static struct {
     char host[MUSE_HOST_MAX + 1];
     char vm[MUSE_VM_MAX + 1];
     char token[MUSE_TOKEN_MAX + 1];
+    char call_thread[MUSE_THREAD_MAX + 1];   /* local: "" = the main chat */
 } s = {
     .volume = CONFIG_MUSE_DEFAULT_VOLUME,
     .speaker_on = true,
@@ -144,14 +146,19 @@ esp_err_t muse_settings_init(void)
     load_str("host", s.host, sizeof(s.host));
     load_str("vm", s.vm, sizeof(s.vm));
     load_str("token", s.token, sizeof(s.token));
+    load_str("call_thread", s.call_thread, sizeof(s.call_thread));
+    if (!muse_settings_thread_id_valid(s.call_thread)) {
+        s.call_thread[0] = '\0';
+    }
 
     s.volume = clampi(s.volume, 0, 100);
     s.mic_gain = clampi(s.mic_gain, 0, MUSE_MIC_GAIN_MAX);
     s.brightness = clampi(s.brightness, 10, 100);
     s.text_size = clampi(s.text_size, MUSE_TEXT_SMALL, MUSE_TEXT_LARGE);
-    ESP_LOGI(TAG, "vol %d%s, mic %d dB, bright %d, sleep %ds, wifi %s (%s), ble %s, muse %s",
+    ESP_LOGI(TAG, "vol %d%s, mic %d dB, bright %d, sleep %ds, wifi %s (%s), ble %s, muse %s, calls to %s",
              s.volume, s.speaker_on ? "" : " (speaker off)", s.mic_gain, s.brightness, s.sleep_s, s.wifi_on ? "on" : "off",
-             "network saved by Link", s.ble_on ? "on" : "off", s.token[0] ? "token set" : "no token");
+             "network saved by Link", s.ble_on ? "on" : "off", s.token[0] ? "token set" : "no token",
+             s.call_thread[0] ? "a set chat" : "the main chat");
     return ESP_OK;
 }
 
@@ -302,6 +309,57 @@ void muse_settings_set_hatch_vm(const char *vm)
         save_str("vm", s.vm);
     });
     notify(MUSE_SETTING_HATCH);
+}
+
+/* Local: a chat id is a UUID, 8-4-4-4-12 hex digits. */
+bool muse_settings_thread_id_valid(const char *id)
+{
+    if (!id || !id[0]) {
+        return true;   /* unset */
+    }
+    if (strlen(id) != MUSE_THREAD_MAX) {
+        return false;
+    }
+    for (int i = 0; i < MUSE_THREAD_MAX; i++) {
+        char c = id[i];
+        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        if (dash ? c != '-' : !hex) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void muse_settings_call_thread(char out[MUSE_THREAD_MAX + 1])
+{
+    LOCKED(strlcpy(out, s.call_thread, MUSE_THREAD_MAX + 1));
+}
+
+esp_err_t muse_settings_set_call_thread(const char *id)
+{
+    if (!muse_settings_thread_id_valid(id)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    LOCKED({
+        strlcpy(s.call_thread, id ? id : "", sizeof(s.call_thread));
+        if (s.call_thread[0]) {
+            save_str("call_thread", s.call_thread);
+        } else {
+            nvs_erase_key(s_nvs, "call_thread");
+            nvs_commit(s_nvs);
+        }
+    });
+    ESP_LOGI(TAG, "calls go to %s", id && id[0] ? "a set chat" : "the main chat");
+    return ESP_OK;
+}
+
+/* muse_voice_call.h: RAM only, so the session task (PSRAM stack) may call it. */
+void muse_voice_call_thread_id(char *out, size_t cap)
+{
+    char id[MUSE_THREAD_MAX + 1];
+    muse_settings_call_thread(id);
+    strlcpy(out, id, cap);
 }
 
 esp_err_t muse_settings_set_hatch_token(const char *token, bool append)

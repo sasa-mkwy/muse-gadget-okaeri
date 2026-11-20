@@ -37,7 +37,10 @@ if(CONFIG_MUSE_ENABLED)
         "muse_text.c"
         "muse_lang.c"
         "muse_link.c"
-        "muse_ble.c")
+        "muse_ble.c"
+        "muse_presence.c"
+        "muse_hidkey.c"
+        "muse_presence_core.c")
     if(CONFIG_MUSE_UI_FREEINK)
         # E-paper: FreeInk draws the face, Settings and the keyboard.
         list(APPEND srcs "eink/muse_eink_ui.cpp" "eink/muse_eink_settings.cpp" "eink/muse_eink_fonts.cpp")
@@ -58,6 +61,9 @@ if(CONFIG_MUSE_ENABLED)
     list(APPEND srcs "muse_chat_text.c")
     if(CONFIG_MUSE_CJK_FONT_NOTO)
         list(APPEND srcs "fonts/muse_font_cjk_noto_16.c")   # captions' CJK fallback
+    elseif(CONFIG_MUSE_CJK_FONT_DOTGOTHIC)
+        # Local: DotGothic16 (OFL 1.1, fonts/OFL-DotGothic16.txt), Unifont for what it lacks
+        list(APPEND srcs "fonts/muse_font_cjk_dotgothic_16.c" "fonts/muse_font_cjk_16.c")
     elseif(CONFIG_MUSE_CJK_FONT)
         list(APPEND srcs "fonts/muse_font_cjk_16.c")
     endif()

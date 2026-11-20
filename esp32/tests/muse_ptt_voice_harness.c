@@ -130,6 +130,11 @@ void muse_hatch_turn_audio(const int16_t *p,size_t n) { (void)p;(void)n; }
 size_t muse_hatch_turn_audio_wait(const int16_t *p,size_t n,int ms) { (void)p;(void)ms;return n; }
 void muse_hatch_turn_end(void) {}
 void muse_hatch_turn_cancel(void) {}
+/* Local: the "welcome back" greeting (muse_presence.h) never comes here. */
+bool muse_presence_take_greeting(char *p,size_t n) { (void)p;(void)n; return false; }
+void muse_presence_greeting_done(bool v) { (void)v; assert(!"no greeting was taken"); }
+void muse_hatch_spoken_turn(char *p) { free(p); assert(!"no greeting was taken"); }
+void muse_state_set_asleep(bool v) { (void)v; assert(!"no greeting was taken"); }
 /* One scripted way for hatch_reply() to end, arriving after a long turn. */
 static muse_hatch_ev_t hatch_end = MUSE_HATCH_EV_NONE;
 static const char *hatch_end_text = "";

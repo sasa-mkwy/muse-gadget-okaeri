@@ -66,6 +66,14 @@ void muse_input_touch_talk(bool pressed)
     atomic_fetch_or(&s_touch_talk_events, pressed ? MUSE_BTN_TALK_PRESS : MUSE_BTN_TALK_RELEASE);
 }
 
+/* Local (BLE keypad, muse_hidkey.c): 1 = toggle sleep, 2 = only wake. */
+static atomic_int s_keypad_sleep;
+
+void muse_input_keypad_sleep(bool wake_only)
+{
+    atomic_store(&s_keypad_sleep, wake_only ? 2 : 1);
+}
+
 static const char *TAG = "muse_input";
 
 #define POLL_MS 10
@@ -658,6 +666,12 @@ static void input_task(void *arg)
 
     for (;;) {
         unsigned ev = muse_board->poll_buttons() | atomic_exchange(&s_touch_talk_events, 0);
+        int keypad = atomic_exchange(&s_keypad_sleep, 0);
+        if (keypad == 2 && muse_state_asleep()) {
+            set_asleep(false, "keypad");
+        } else if (keypad == 1 && !s_talk_down) {
+            set_asleep(!muse_state_asleep(), "keypad");
+        }
 #if CONFIG_MUSE_VIDEO
         /* Any press leaves the video view (its release then does nothing). */
         const unsigned presses = MUSE_BTN_TALK_PRESS | MUSE_BTN_AUX_PRESS | MUSE_BTN_POWER_PRESS |
@@ -940,6 +954,33 @@ static bool console_command(char *line, bool whole)
         set_face(line + 5);
         return true;
     }
+#if CONFIG_MUSE_GADGET_TTS
+    if (!strncmp(line, "gtts.probe=", 11)) {
+        extern void muse_gadget_tts_probe(const char *name);   /* muse_chat_session.cpp */
+        muse_gadget_tts_probe(line + 11);
+        return true;
+    }
+    if (!strncmp(line, "gtts.write=", 11)) {
+        extern void muse_gadget_tts_write(const char *mode);   /* muse_chat_session.cpp */
+        muse_gadget_tts_write(line + 11);
+        return true;
+    }
+    if (!strncmp(line, "gtts.get=", 9)) {
+        extern void muse_gadget_tts_get(const char *path);   /* muse_chat_session.cpp */
+        muse_gadget_tts_get(line + 9);
+        return true;
+    }
+    if (!strncmp(line, "gtts.raw=", 9)) {
+        extern void muse_gadget_tts_raw(const char *path);   /* muse_chat_session.cpp */
+        muse_gadget_tts_raw(line + 9);
+        return true;
+    }
+    if (!strncmp(line, "gtts.readall=", 13)) {
+        extern void muse_gadget_tts_readall(const char *name);   /* muse_chat_session.cpp */
+        muse_gadget_tts_readall(line + 13);
+        return true;
+    }
+#endif
     if (strncmp(line, "chat", 4) != 0) {
         return false;
     }

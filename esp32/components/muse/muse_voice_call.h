@@ -133,6 +133,11 @@ bool muse_voice_call_working(void);
  * PSRAM: it must not read flash. */
 const char *muse_voice_call_device_id(void);
 
+/* Local, provided by muse_settings: the chat (its UUID) calls go to, set on
+ * the device ("call.thread=" over BLE or serial) and kept in NVS; "" for the
+ * account's main chat. Copies a RAM copy, so it's safe on the session task. */
+void muse_voice_call_thread_id(char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif
