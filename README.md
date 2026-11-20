@@ -1,138 +1,136 @@
 # Muse-Gadget "OKAERI"
 
-**Unofficial** mod of Meta's [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
+**English** | [日本語](README.ja.md)
+
+An **unofficial** mod of Meta's [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
 for the **M5Stack CoreS3 SE**: spoken replies, an "okaeri" (welcome back)
-greeting when you come home to your room, and a BLE keypad as extra buttons.
-Not made or endorsed by Meta. The original SDK README is in
-[`README.sdk.md`](README.sdk.md).
+greeting when you come back to your room, and a BLE keypad as extra buttons.
+It is not made or endorsed by Meta and has no affiliation with Meta.
+*Okaeri* (おかえり) is what you say in Japanese to someone who has just come home.
+The upstream SDK's README is in [`README.sdk.md`](README.sdk.md).
 
----
+## Demo
 
-Meta の Muse Gadget SDK を改造した、**非公式の自作ファーム**です。Meta 公式のものではありません。
-「おかえり」は、部屋に戻ってきたときに Muse が声をかけてくれる機能の名前から取りました。
+"Okaeri" (about 17 s)
 
-## デモ
+[![Back in the room, the M5Stack greets you by voice: "Welcome back, it's been about 3 hours"](docs/media/okaeri.jpg)](docs/media/okaeri.mp4)
 
-「おかえり」（約17秒）
+Click the image to open the video. The character on screen is the author's avatar; it isn't in this repository.
+A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).
 
-[![部屋に戻ると、M5Stack が「おかえり、約3時間ぶりだね」と声で迎える](docs/media/okaeri.jpg)](docs/media/okaeri.mp4)
+## Target
 
-画像を押すと動画が開きます。表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。
-キーパッドで操作する動画は、[3. BLE キーパッド](#3-ble-キーパッドオマケ) にあります。
+- Tested on the **M5Stack CoreS3 SE** (`tools/muse/board.sh build cores3`).
+- On other boards, use it at your own risk.
+- Based on upstream SDK commit [`463bd2a`](https://github.com/facebookincubator/muse-gadget-sdk/commit/463bd2a05380fea4211b0099ad0f70933c108b20) (November 2026).
+- **To go back**: if something stops working, flash the official firmware again (with the [web flasher](web-flasher/README.md), for example).
 
-## 対象
+## What it adds (differences from the upstream SDK)
 
-- **M5Stack CoreS3 SE** で動作を確かめています（`tools/muse/board.sh build cores3`）。
-- ほかの機種で使う場合は、自己責任でお願いします。
-- 土台は上流 SDK のコミット [`463bd2a`](https://github.com/facebookincubator/muse-gadget-sdk/commit/463bd2a05380fea4211b0099ad0f70933c108b20)（2026-11 時点）です。
-- **元に戻すには**: 動かなくなったら、公式のファームを焼き直せば戻ります（[web flasher](web-flasher/README.md) など）。
+### 1. Spoken replies (needs a helper on the VM)
 
-## できること（上流 SDK との違い）
+Muse's replies are played from MP3s prepared on the VM (`CONFIG_MUSE_GADGET_TTS`, on in the CoreS3 config).
+**No audio is included.** Prepare the MP3s on the VM in the shape the recipe below describes.
+Without them, replies are shown as captions only, as before.
 
-### 1. 返事を声で読み上げる（VM 側の準備が必要）
+#### Recipe (what the VM side provides)
 
-Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GADGET_TTS`、CoreS3 の設定では有効）。
-**音声ファイルは同梱していません。** VM 側で、次の「レシピ」の形に合わせて MP3 を用意してください。
-用意がないときは、これまでどおり字幕だけを表示します。
+The folder is `workspace/gadget-tts/`, relative to the VM user's home (change it with `CONFIG_MUSE_GADGET_TTS_DIR`).
 
-#### レシピ（VM 側で用意するもの）
-
-置き場所は、VM のユーザーのホームから見た `workspace/gadget-tts/` です（`CONFIG_MUSE_GADGET_TTS_DIR` で変更できます）。
-
-| ファイル | 中身 |
+| File | Contents |
 |---|---|
-| `<key>.json` | マニフェスト。`{"chunks": N, "files": ["<key>-0.mp3", "<key>-1.mp3", ...]}`。最初に置く |
-| `<key>-<n>.mp3` | 返事の音声を、文ごとなどに分けたもの。できたものから置く |
+| `<key>.json` | The manifest: `{"chunks": N, "files": ["<key>-0.mp3", "<key>-1.mp3", ...]}`. Put it there first |
+| `<key>-<n>.mp3` | The reply's audio, split (by sentence, for example). Put each one there as it's ready |
 
-- `<key>` は、返事の本文（UTF-8）を整えてから SHA-256 を取り、その先頭 16 桁（16 進、小文字）にします。
-  - 整え方: CRLF を LF にし、前後の空白（ASCII の空白と全角スペース U+3000）を取り除く。
-- どのファイルも、一時ファイルに書いてから名前を変えて置いてください（書きかけを読まれないように）。
-- MP3 のサンプリングレートは問いません（本体で変換します）。最大 48 個まで。
-- 本体は、声で話しかけたターンの返事が来ると、マニフェストを最大 3 分待ちます。
-  見つからなければ字幕だけにして、Muse に「【M5Stack】声が届きませんでした：（返事の書き出し）」と送ります。
-- 本体は Home Link の `GET /fs/raw/<path>` で読みます（ガジェットの権限では VM に書き込めないため、作る側は VM 上のプログラムになります）。
-- 音声合成エンジンは自由です。作者は Irodori-TTS を使っています。
-- このファームが送るボイスメモは、ファイル名が `m5stack_voice_note.wav` になります（上流は `voice_note.wav`）。VM 側で、スマホからのボイスメモと見分けるのに使えます。
-- 開発用に、シリアルから VM のファイルを読む `gtts.*` コマンドがあります。`CONFIG_MUSE_GADGET_TTS_DEBUG` を有効にしたときだけ入ります（既定はオフ）。人に渡すファームでは、オフのままにしてください。
+- `<key>` is the first 16 hex digits (lowercase) of the SHA-256 of the reply's text (UTF-8), after normalizing it:
+  CRLF becomes LF, and surrounding whitespace (ASCII whitespace and the ideographic space U+3000) is trimmed.
+- Write every file under a temporary name, then rename it into place, so a half-written file is never read.
+- Any MP3 sample rate works (the board resamples). Up to 48 parts.
+- When a reply to a spoken turn arrives, the board waits up to 3 minutes for the manifest.
+  Without one it shows the reply as captions and tells Muse 「【M5Stack】声が届きませんでした：…」 ("no voice reached the gadget: <reply start>").
+- The board reads the files with Home Link's `GET /fs/raw/<path>`. Gadget credentials can't write to the VM, so the producer is a program on the VM.
+- Any TTS engine will do. The author uses Irodori-TTS.
+- Voice notes from this firmware are named `m5stack_voice_note.wav` (upstream: `voice_note.wav`), so the VM can tell them from the phone's.
+- For development, `gtts.*` serial commands can read files on the VM. They are built only with `CONFIG_MUSE_GADGET_TTS_DEBUG` (off by default). Leave it off in firmware you give to others.
 
-### 2. 「おかえり」（在室センサー）
+### 2. "Okaeri" (presence)
 
-家の Wi-Fi につながっている間、近くの Android スマホが出す BLE の信号（Google のサービスデータ `0xFCF1`）の強さを見ます。
-2 時間以上いなかったあとで部屋に戻ってくると、Muse に一言送り、Muse の返事を再生します。
+While the gadget is on the home Wi-Fi, it listens to the BLE signal strength of nearby Android phones (Google's service data `0xFCF1`).
+When you come back to the room after being away for 2 hours or more, it sends Muse a short note and plays Muse's reply.
 
-- 端末の ID やアドレスは保存しません（アドレスは 1 分ほどで変わる、誰とも結びつかないものです）。
-- 声をかけるのは直近 24 時間で 3 回まで、2 時から 7 時までは声をかけません。
-  - 時刻は `CONFIG_MUSE_PRESENCE_TZ`（既定は日本時間 `JST-9`）で数えます。NTP で時計が合うまでは、この時間帯の確認はしません。
-- Muse に送る文面: 「【M5Stack】在室センサー：<名前>が部屋に戻ってきました（約N時間ぶり）」
-  - `<名前>` は `CONFIG_MUSE_PRESENCE_NAME`（`idf.py menuconfig` > Muse）で変えられます。空なら「持ち主」。
-- **電波の強さのしきい値は、作者の部屋に合わせた値です。**
-  `esp32/components/muse/muse_presence_core.h` の `MUSE_PC_STRONG_DBM`（-72）と `MUSE_PC_NEAR_DBM`（-80）を、自分の部屋で測って調整してください。
-  `>presence.log=1` で、毎回の強さがログに出ます。
+- No device IDs or addresses are kept (the addresses change about every minute and identify nobody).
+- At most 3 greetings in any 24 hours, and none between 2:00 and 7:00.
+  - The hours are counted in `CONFIG_MUSE_PRESENCE_TZ` (default: Japan time, `JST-9`). Until NTP sets the clock, they aren't checked.
+- The note sent to Muse (in Japanese): 「【M5Stack】在室センサー：<name>が部屋に戻ってきました（約N時間ぶり）」 ("presence sensor: <name> is back in the room, after about N hours").
+  - Set `<name>` with `CONFIG_MUSE_PRESENCE_NAME` (`idf.py menuconfig` > Muse). Empty means 「持ち主」 ("the owner").
+- **The signal thresholds are tuned for the author's room.**
+  Measure your own room and adjust `MUSE_PC_STRONG_DBM` (-72) and `MUSE_PC_NEAR_DBM` (-80) in `esp32/components/muse/muse_presence_core.h`.
+  `>presence.log=1` logs the strength of every round.
 
-#### 設定（シリアルコンソールから、行頭に `>` を付けて送る）
+#### Setup (over the serial console, each line starting with `>`)
 
 ```
->presence.home=自分の家のWi-FiのSSID
+>presence.home=YOUR_HOME_WIFI_SSID
 >presence=1
 >presence
 ```
 
-- `presence.home` は本体の NVS に保存されます。ファームには入りません。
-- `>presence.greet` で、すぐに挨拶を試せます（`presence=1` で、家の Wi-Fi につながっているときだけ送られます）。
-- `presence=0` にすると、送る前の挨拶も取り消されます。
+- `presence.home` is stored in the board's NVS, not in the firmware.
+- `>presence.greet` tries a greeting right away (sent only with `presence=1` and on the home Wi-Fi).
+- `presence=0` also cancels a greeting not yet sent.
 
-### 3. BLE キーパッド（オマケ）
+### 3. BLE keypad (extra)
 
-市販の BLE キーパッドを、本体のボタンの代わりに使えます。MK321BT（3 キー）で確かめています。
-キーパッド側で、3 つのキーに F17・F18・F19 を割り当ててください。
+An off-the-shelf BLE keypad can stand in for the board's buttons. Tested with the MK321BT (3 keys).
+Set the keypad's three keys to F17, F18 and F19.
 
-キーパッドで話しかけ、返事を声で聞き、音量を変え、もう一度再生するところ（約2分。画像を押すと動画が開きます）:
+Talking with the keypad, hearing the reply, changing the volume and playing the reply again (about 2 min; click the image to open the video):
 
-[![キーパッドで話しかけ、返事を声で聞き、音量を変え、もう一度再生する](docs/media/keypad.jpg)](docs/media/keypad.mp4)
+[![Talking with the keypad, hearing the reply, changing the volume and playing it again](docs/media/keypad.jpg)](docs/media/keypad.mp4)
 
-| キー | 短く押す | 長押し |
+| Key | Tap | Hold |
 |---|---|---|
-| F17 | 画面を消す／点ける | 話しかける（本体の話すボタンと同じ） |
-| F18 | 返事を止める | 最後の返事をもう一度再生 |
-| F19 | 音量 +10 | 押している間、音量 -10 ずつ（10 まで） |
+| F17 | Screen off / on | Talk (as the board's talk button) |
+| F18 | Stop the reply | Play the last reply again |
+| F19 | Volume +10 | Volume -10 repeatedly while held (down to 10) |
 
-- 画面が消えているとき、F18・F19 を短く押すと画面が点くだけ、長押しすると点いてそのまま長押しの動作をします。
-- MK321BT の場合、設定ツールの出力モードは「継続」にしてください（「一次」だと長押しが効きません）。
-- ペアリング: キーパッドをペアリングモードにして `>keys.pair`。解除は `>keys.forget`、状態は `>keys`。
-- 再接続は、家の Wi-Fi（`presence.home`）につながっている間だけ行います。
-- **安全のための決まり**: キーパッドは、ボンド（鍵の保存）に対応したものだけ使えます。
-  ペアリングは `>keys.pair` の間だけ受け付け、それ以外のときに来た再ペアリングの要求は断ります。
-  キーパッドの鍵が消えてつながらなくなったら、`>keys.forget` のあと `>keys.pair` でやり直してください。
-  - 理由: F17 の長押しは録音して Muse に送る操作なので、同じアドレスを名乗る別の機器が、キーパッドの代わりに入り込めないようにしています。
-  - キーパッドは暗号の鍵の確認（パスキー）をしない「Just Works」でペアリングします。ペアリングの瞬間に近くで盗み見る攻撃までは防げないので、ペアリングは自宅で行ってください。
-- `>keys.scan` とペアリング中は、近くで聞こえたキーボード類のアドレスと名前をシリアルログに出します（外へは送りません）。
+- With the screen off, an F18 / F19 tap only turns it on; held, it turns the screen on and does its hold action.
+- On the MK321BT, set the output mode in its configuration tool to 「継続」 (continuous). With 「一次」 (one-shot), holds don't work.
+- Pairing: put the keypad in pairing mode and send `>keys.pair`. `>keys.forget` removes it; `>keys` shows its state.
+- It reconnects only while the board is on the home Wi-Fi (`presence.home`).
+- **Safety rules**: only keypads that keep a bond (stored keys) can be used.
+  Pairing is accepted only during `>keys.pair`; a request to pair again at any other time is refused.
+  If the keypad lost its keys and can't connect, send `>keys.forget`, then `>keys.pair`.
+  - Why: holding F17 records and sends to Muse, so another device using the keypad's address must not be able to take its place.
+  - The keypad pairs with "Just Works" (no passkey check). That can't stop an eavesdropper at the moment of pairing, so pair at home.
+- During `>keys.scan` and pairing, the addresses and names of nearby keyboards heard are written to the serial log (never sent anywhere).
 
-### 4. 日本語の字幕
+### 4. Japanese captions
 
-字幕の日本語を、Fontworks の [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) で表示します（`CONFIG_MUSE_CJK_FONT_DOTGOTHIC`）。
-DotGothic16 にない字は、上流 SDK の Unifont で表示します。
+Japanese in captions is drawn with Fontworks' [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) (`CONFIG_MUSE_CJK_FONT_DOTGOTHIC`).
+Characters DotGothic16 lacks fall back to the upstream SDK's Unifont.
 
-### 5. 通話の宛先チャット
+### 5. Chat for calls
 
-リアルタイム通話（上流 SDK の試験機能 `CONFIG_MUSE_REALTIME_VOICE`。CoreS3 の設定では**オフ**）を有効にしたとき、指定したチャットにつなげられます。
-`>call.thread=<チャットのUUID>` で本体の NVS に保存します。空にすると、アカウントのメインのチャットになります。
-UUID はファームに入りません。
+With live calls enabled (the upstream SDK's experimental `CONFIG_MUSE_REALTIME_VOICE`, **off** in the CoreS3 config), calls can go to a chosen chat.
+`>call.thread=<chat UUID>` stores it in the board's NVS; empty goes back to the account's main chat.
+The UUID is never in the firmware.
 
-通話中のキーパッド:
-- F18 の短押しで、話している途中の返事を止められます。
-- F18 の長押し（もう一度再生）が通話中に効くのは、押している間だけ話す形の通話（上流では M5Stack StopWatch）だけです。
-  CoreS3 の通話はハンズフリーなので、通話中は効きません。
+The keypad during calls:
+- An F18 tap stops a reply mid-way.
+- An F18 hold (play again) works during a call only in push-to-talk calls (the M5Stack StopWatch upstream).
+  CoreS3 calls are hands-free, so it doesn't work during them.
 
-> **未確認**: 作者の住む日本では、まだ Muse の通話が使えません。そのため、この節の機能は、実際の通話では試せていません。
+> **Untested**: Muse calls aren't available yet in Japan, where the author lives, so this section hasn't been tried in a real call.
 
-## アバター
+## Avatar
 
-アバター（顔の画像）は同梱していません。上流 SDK の手順（[`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)、`tools/muse/avatar.py`）で、
-`esp32/components/muse/avatar/` に自分のアバターを入れてください。
+No avatar (face images) is included. Put your own in `esp32/components/muse/avatar/` with the upstream SDK's steps
+([`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md), `tools/muse/avatar.py`).
 
-## ビルドと書き込み
+## Build and flash
 
-上流 SDK と同じです（[`esp32/README.md`](esp32/README.md)）。
+As in the upstream SDK ([`esp32/README.md`](esp32/README.md)):
 
 ```
 cd esp32
@@ -140,19 +138,19 @@ tools/muse/board.sh build cores3
 tools/muse/board.sh flash cores3
 ```
 
-- SDK トークンは、各自で [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) から取得してください。このリポジトリには入っていません。
-- 書き込みで NVS（Wi-Fi やペアリングの情報）は消えません。`erase-flash` をすると消えます。
+- Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens). None is in this repository.
+- Flashing keeps NVS (Wi-Fi and pairing). `erase-flash` clears it.
 
-## 変更したファイル
+## Changed files
 
-上流 SDK から変えたファイルと、加えたファイルの一覧は [`CHANGES-okaeri.md`](CHANGES-okaeri.md) にあります。
-変更した箇所には、ソース中に `Local:` / `local` と書いたコメントを付けています。
+The files changed or added from the upstream SDK are listed in [`CHANGES-okaeri.md`](CHANGES-okaeri.md).
+In the sources, the changes carry `Local:` / `local` comments.
 
-## ライセンス
+## License
 
-- 上流 SDK と同じく、[Apache License 2.0](LICENSE) です。著作権表示は上流のものを残しています。
-- 上流 SDK に含まれる他者のファイルのライセンスは、[`README.sdk.md`](README.sdk.md#license) のとおりです。
-- 加えたフォント: DotGothic16（Copyright 2020 The DotGothic16 Project Authors）は SIL Open Font License 1.1 です。
-  全文は [`esp32/components/muse/fonts/OFL-DotGothic16.txt`](esp32/components/muse/fonts/OFL-DotGothic16.txt) にあります。
-  `lv_font_conv` で 16 px のビットマップに変換したものを同梱しています。
-- 「Muse」は Meta の名称です。このリポジトリは Meta とは関係がありません。
+- [Apache License 2.0](LICENSE), as the upstream SDK. Upstream copyright notices are kept.
+- Third-party files in the upstream SDK keep their licenses, as listed in [`README.sdk.md`](README.sdk.md#license).
+- Added font: DotGothic16 (Copyright 2020 The DotGothic16 Project Authors), SIL Open Font License 1.1.
+  The full text is in [`esp32/components/muse/fonts/OFL-DotGothic16.txt`](esp32/components/muse/fonts/OFL-DotGothic16.txt).
+  A 16 px bitmap converted with `lv_font_conv` is included.
+- "Muse" is Meta's name. This repository has no affiliation with Meta.

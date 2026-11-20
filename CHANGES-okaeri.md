@@ -11,7 +11,7 @@ the changes are marked with `Local:` / `local` comments.
 
 | File | What |
 |---|---|
-| `README.md` | This mod's README (the upstream one moved to `README.sdk.md`) |
+| `README.md`, `README.ja.md` | This mod's README, in English and Japanese (the upstream one moved to `README.sdk.md`) |
 | `CHANGES-okaeri.md` | This list |
 | `docs/media/okaeri.mp4`, `keypad.mp4` (+ `.jpg` thumbnails) | Demo videos for the README |
 | `esp32/components/muse/muse_presence.c`, `.h` | "okaeri" (welcome back): BLE presence and the greeting |
