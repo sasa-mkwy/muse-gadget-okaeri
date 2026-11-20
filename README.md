@@ -13,7 +13,7 @@ The upstream SDK's README is in [`README.sdk.md`](README.sdk.md).
 
 "Okaeri" (about 17 s)
 
-[![Back in the room, the M5Stack greets you by voice: "Welcome back, it's been about 3 hours"](docs/media/okaeri.jpg)](docs/media/okaeri.mp4)
+https://github.com/user-attachments/assets/602e105e-eef1-41ef-b172-c38ae9b7e7ec
 
 Click the image to open the video. The character on screen is the author's avatar; it isn't in this repository.
 A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).
@@ -86,7 +86,7 @@ Set the keypad's three keys to F17, F18 and F19.
 
 Talking with the keypad, hearing the reply, changing the volume and playing the reply again (about 2 min; click the image to open the video):
 
-[![Talking with the keypad, hearing the reply, changing the volume and playing it again](docs/media/keypad.jpg)](docs/media/keypad.mp4)
+https://github.com/user-attachments/assets/5f7716c6-fa13-41d1-8219-3440c059f591
 
 | Key | Tap | Hold |
 |---|---|---|
