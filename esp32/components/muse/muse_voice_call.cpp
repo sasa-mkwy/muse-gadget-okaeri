@@ -1396,6 +1396,17 @@ static uint32_t publish_start(bool ptt)
     return gen;
 }
 
+#if CONFIG_HOMEHUB_VOICE && !CONFIG_MUSE_ENABLED
+/* Local: the Voice PE build (CONFIG_HOMEHUB_VOICE) has no muse_settings.c,
+ * where the chosen chat is kept: its calls go to the account's main chat. */
+extern "C" void muse_voice_call_thread_id(char *out, size_t cap)
+{
+    if (cap) {
+        out[0] = '\0';
+    }
+}
+#endif
+
 extern "C" bool muse_voice_call_ready(void)
 {
     return s_inited && muse_hatch_ready();

@@ -78,6 +78,7 @@ typedef struct {
     uint8_t props;
     uint16_t cccd;
     uint16_t ref;
+    bool subscribed;   /* its notifications turned on: input is taken from it */
 } chr_t;
 
 static EventGroupHandle_t s_ev;
@@ -101,6 +102,8 @@ static int s_op;                    /* the next step in next_op() */
 static uint8_t s_map[512];
 static int s_map_len;
 static uint8_t s_prev[8];           /* the last keyboard report, whichever handle sent it */
+static volatile bool s_ready;       /* encrypted, bonded and subscribed: input is taken */
+static volatile bool s_lost;        /* a key edge didn't fit the queue: key_task lets go of all */
 
 /* The phone link's pairing rules, while ours are in. */
 static bool s_sm_swapped;
@@ -364,6 +367,7 @@ static int on_write(uint16_t conn, const struct ble_gatt_error *err, struct ble_
     if (err->status != 0 || s_pairing) {
         ESP_LOGI(TAG, "subscribe h=%u -> status %d", c->val, err->status);
     }
+    c->subscribed = err->status == 0;
     next_op();
     return 0;
 }
@@ -437,6 +441,17 @@ static void next_op(void)
                 }
             }
         } else {
+            int subs = 0;
+            for (int i = 0; i < s_nchrs; i++) {
+                subs += s_chrs[i].subscribed;
+            }
+            if (!subs) {
+                ESP_LOGW(TAG, "no input could be subscribed: disconnecting");
+                s_where = "no input";
+                ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+                return;
+            }
+            s_ready = true;
             s_where = "connected";
             ESP_LOGI(TAG, "ready");
             if (s_pairing) {
@@ -544,7 +559,8 @@ static void post_key(uint8_t k, bool down)
 {
     uint8_t e = (k & 0x7F) | (down ? 0x80 : 0);
     if (xQueueSend(s_keys, &e, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "key queue full");
+        ESP_LOGW(TAG, "key queue full: letting go of every key");
+        s_lost = true;   /* a lost release would leave talk held on */
     }
 }
 
@@ -591,6 +607,7 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_CONNECT:
         if (ev->connect.status == 0) {
             s_conn = ev->connect.conn_handle;
+            s_ready = false;
             s_where = "securing";
             ESP_LOGI(TAG, "connected (conn %u)", s_conn);
             xEventGroupSetBits(s_ev, EV_CONNECTED);
@@ -659,6 +676,20 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
         return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
     case BLE_GAP_EVENT_NOTIFY_RX: {
+        /* Input only once the link is encrypted, bonded and subscribed, and
+         * only from a characteristic we subscribed to on this link. */
+        bool ours = false;
+        if (s_ready && ev->notify_rx.conn_handle == s_conn) {
+            for (int i = 0; i < s_nchrs; i++) {
+                if (s_chrs[i].val == ev->notify_rx.attr_handle && s_chrs[i].subscribed) {
+                    ours = true;
+                    break;
+                }
+            }
+        }
+        if (!ours) {
+            return 0;
+        }
         uint8_t b[64];
         int n = OS_MBUF_PKTLEN(ev->notify_rx.om);
         if (n > (int)sizeof(b)) {
@@ -671,6 +702,7 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected reason=0x%03X", ev->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
+        s_ready = false;
         s_nchrs = 0;
         release_all();
         sm_restore();
@@ -710,6 +742,17 @@ static bool connect_target(void)
 
 /* Keeps the keypad connected while it's wanted: looks for it (own scans, and
  * the presence rounds' ears in between), connects, waits for it to drop. */
+/* A pairing that didn't finish kept nothing new: back to the saved keypad
+ * (and its on/off), if there is one. */
+static void back_to_saved(const char *where)
+{
+    bool on;
+    s_have_target = load(&on);
+    s_want = s_have_target && on;
+    s_pairing = false;
+    s_where = where;
+}
+
 static void link_task(void *arg)
 {
     while (!ble_hs_synced()) {
@@ -736,27 +779,21 @@ static void link_task(void *arg)
             if (!scan(FIND_MS)) {
                 if (gen == s_gen) {   /* not stopped or restarted meanwhile */
                     ESP_LOGW(TAG, "not heard");
-                    s_want = s_pairing = false;
-                    s_where = "not found";
+                    back_to_saved("not found");
                 }
                 continue;
             }
             if (gen != s_gen || !s_want || !connect_target()) {
                 if (gen == s_gen) {
-                    s_want = s_pairing = false;
-                    s_where = "couldn't connect";
+                    back_to_saved("couldn't connect");
                 }
                 continue;
             }
             xEventGroupWaitBits(s_ev, EV_GONE, pdTRUE, pdFALSE, portMAX_DELAY);
             if (s_pairing && gen == s_gen) {
-                /* Gone before "ready" (next_op saves only then): nothing new
-                 * was kept. Back to the saved keypad, if any. */
-                bool on;
-                s_have_target = load(&on);
-                s_want = s_have_target && on;
-                s_where = "pairing didn't finish";
+                /* Gone before "ready" (next_op saves only then). */
                 ESP_LOGW(TAG, "pairing didn't finish; keys.pair to try again");
+                back_to_saved("pairing didn't finish");
             }
             s_pairing = false;
             continue;
@@ -822,6 +859,18 @@ static void key_task(void *arg)
     for (;;) {
         uint8_t e;
         bool got = xQueueReceive(s_keys, &e, pdMS_TO_TICKS(20)) == pdTRUE;
+        if (!got && s_lost) {
+            /* Edges were lost (queue full): the queue is drained now, so let
+             * go of every key held, through the usual release path. */
+            s_lost = false;
+            for (int i = 0; i < 3; i++) {
+                if (k[i].down) {
+                    uint8_t up = codes[i];
+                    xQueueSend(s_keys, &up, 0);
+                }
+            }
+            continue;
+        }
         int64_t now = esp_timer_get_time();
         if (got) {
             int i = 0;

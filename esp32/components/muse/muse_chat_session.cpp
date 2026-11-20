@@ -330,6 +330,8 @@ static void log_marks(void)
     ESP_LOGI(TAG, "timing (ms after release):%s", n ? line : " none");
 }
 
+static std::atomic<bool> s_audible;   /* local: see muse_hatch_turn_audible() */
+
 static void *psram_alloc(size_t n)
 {
     return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT);
@@ -1069,6 +1071,7 @@ static bool turn_start(uint32_t gen, bool text)
     memset(s_marks, 0, sizeof(s_marks));
     s_reply_shown[0] = '\0';
     s_turn.start_us = now_us();
+    s_audible = false;
     resampler_init(&s_turn.up, MIC_RATE, DICT_RATE);
     if (!ensure_connected()) {
         turn_fail(muse_hatch_configured() ? "CAN'T REACH MUSE" : "MUSE NOT SET UP");
@@ -1715,19 +1718,36 @@ static char s_gt_notice[sizeof(GT_NOTICE_HEAD) + GT_NOTICE_TEXT_BYTES + 8];
 
 static bool gt_init(void)
 {
+    static bool failed;   /* tried once and couldn't: replies stay text only */
     if (s_gt_mux) {
         return true;
     }
-    s_gt_text = static_cast<char *>(psram_alloc(MAX_MSGS * GT_TEXT_MAX));
-    s_gt_norm = static_cast<char *>(psram_alloc(GT_TEXT_MAX));
-    s_gt_rx.body = static_cast<uint8_t *>(psram_alloc(GT_RX_MAX + 1));
-    s_gt_data = static_cast<uint8_t *>(psram_alloc(GT_RX_MAX));
-    if (!s_gt_text || !s_gt_norm || !s_gt_rx.body || !s_gt_data) {
-        ESP_LOGE(TAG, "gadget tts: out of memory");
+    if (failed) {
         return false;
     }
-    s_gt_mux = xSemaphoreCreateMutex();
-    return s_gt_mux != nullptr;
+    /* PSRAM only (no fallback to internal RAM), and nothing is published
+     * until everything is there: a failure frees what it got. */
+    const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    char *text = static_cast<char *>(heap_caps_malloc(MAX_MSGS * GT_TEXT_MAX, caps));
+    char *norm = static_cast<char *>(heap_caps_malloc(GT_TEXT_MAX, caps));
+    uint8_t *body = static_cast<uint8_t *>(heap_caps_malloc(GT_RX_MAX + 1, caps));
+    uint8_t *data = static_cast<uint8_t *>(heap_caps_malloc(GT_RX_MAX, caps));
+    SemaphoreHandle_t mux = text && norm && body && data ? xSemaphoreCreateMutex() : nullptr;
+    if (!mux) {
+        heap_caps_free(text);
+        heap_caps_free(norm);
+        heap_caps_free(body);
+        heap_caps_free(data);
+        failed = true;
+        ESP_LOGE(TAG, "gadget tts: out of memory; replies stay text only");
+        return false;
+    }
+    s_gt_text = text;
+    s_gt_norm = norm;
+    s_gt_rx.body = body;
+    s_gt_data = data;
+    s_gt_mux = mux;
+    return true;
 }
 
 static void gt_turn_reset(void)
@@ -2059,7 +2079,8 @@ static void gt_send_notice(void)
     text_begin(notice);
 }
 
-/* Gives up on speech: the message is shown at reading pace, as without this. */static void gt_to_silent(const char *why)
+/* Gives up on speech: the message is shown at reading pace, as without this. */
+static void gt_to_silent(const char *why)
 {
     int i = s_gt.msg;
     s_gt.phase = GT_IDLE;
@@ -2597,6 +2618,11 @@ extern "C" void muse_gadget_tts_probe(const char *name)
     char body[192];
     int n = snprintf(body, sizeof(body), "{\"path\":\"%s/%s\",\"offset\":0,\"len\":256}",
                      CONFIG_MUSE_GADGET_TTS_DIR, name);
+    if (n < 0 || n >= (int)sizeof(body)) {
+        printf("@gtts.probe {\"error\":\"name too long\"}\n");
+        fflush(stdout);
+        return;
+    }
     static const char *const headers[] = { "content-type", "application/json", nullptr };
     int64_t id = muse_link_req_ready() ? muse_link_req_open("POST", "/fs/read", headers, false, gt_probe_frame, &p) : 0;
     if (!id || !muse_link_req_send(id, body, n, true, 500)) {
@@ -2774,6 +2800,7 @@ static void decode(void)
         if (s_turn.gen == s_gen.load()) {
             mark(M_AUDIO);
             xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
+            s_audible = true;
         }
         s_turn.pcm_out += n;
         s_turn.kbps = info.bitrate_kbps;
@@ -2816,8 +2843,15 @@ static void check_turn(void)
     }
     int64_t cap_us = text ? TEXT_TURN_CAP_US : TURN_CAP_US;
 #if CONFIG_MUSE_GADGET_TTS
-    /* Spoken replies are synthesised a sentence at a time on the VM: allow for it. */
+    /* Spoken replies are synthesised a sentence at a time on the VM: allow for
+     * it. Once given, the extra time stays for the rest of the turn (keyed by
+     * its start), so a manifest that never came still leaves time to show the
+     * reply as text afterwards. */
+    static int64_t extended_turn_us;
     if (gt_busy() || (s_turn.tts_msg >= 0 && !s_turn.silent)) {
+        extended_turn_us = s_turn.start_us;
+    }
+    if (extended_turn_us && extended_turn_us == s_turn.start_us) {
         cap_us += 300 * 1000000LL;
     }
 #endif
@@ -3498,6 +3532,13 @@ extern "C" bool muse_hatch_turn_caption(size_t played, char *out, size_t cap)
     }
 
     return muse_hatch_caption_at(text, at, out, cap);
+}
+
+/* Local: whether this turn has decoded any speech yet (silence paced for a
+ * caption-only reply doesn't count), so the keypad's replay keeps only that. */
+extern "C" bool muse_hatch_turn_audible(void)
+{
+    return s_audible.load();
 }
 
 extern "C" size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)

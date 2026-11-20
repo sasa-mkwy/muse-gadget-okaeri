@@ -26,7 +26,7 @@ the changes are marked with `Local:` / `local` comments.
 |---|---|
 | `README.md` → `README.sdk.md` | Upstream README, moved unchanged |
 | `esp32/components/muse/CMakeLists.txt` | Builds the added sources and the DotGothic16 font |
-| `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME` |
+| `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME`, `MUSE_PRESENCE_TZ` |
 | `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h`, `muse_chat_priv.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself |
 | `esp32/components/muse/muse_voice.c`, `.h` | Greeting turns; keypad stop / replay; keeping the last reply |
 | `esp32/components/muse/muse_voice_call.cpp`, `.h`, `muse_voice_call_core.c`, `.h` | Calls can go to a chosen chat (`call.thread`, set on the device) |

@@ -484,6 +484,14 @@ menu "Muse"
             room, the gadget tells Muse "【M5Stack】在室センサー：<name>が部屋に
             戻ってきました（約N時間ぶり）". Empty uses "持ち主" (the owner).
 
+    config MUSE_PRESENCE_TZ
+        string "Time zone for the welcome-back quiet hours (local)"
+        default "JST-9"
+        help
+            Local addition (muse_presence.c). A POSIX TZ string; no greeting
+            is said from 2:00 to 7:00 in this zone. Until the clock is set
+            from NTP, the quiet hours aren't checked.
+
     config MUSE_REALTIME_VOICE
         bool "Live voice calls with Muse (experimental)"
         depends on (MUSE_HATCH || HOMEHUB_VOICE) && SPIRAM

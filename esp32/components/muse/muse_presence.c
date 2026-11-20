@@ -50,6 +50,9 @@ static const char *TAG = "presence";
  * "持ち主" (the owner) when that's empty. */
 #define GREET_FMT "【M5Stack】在室センサー：%sが部屋に戻ってきました（約%d時間ぶり）"
 #define GREET_NAME_DEFAULT "持ち主"
+#ifndef CONFIG_MUSE_PRESENCE_TZ
+#define CONFIG_MUSE_PRESENCE_TZ "JST-9"
+#endif
 #ifndef CONFIG_MUSE_PRESENCE_NAME
 #define CONFIG_MUSE_PRESENCE_NAME ""
 #endif
@@ -173,7 +176,7 @@ static void queue_greeting(int64_t away_s)
     muse_state_nudge();   /* the voice task may be resting */
 }
 
-/* The local hour (Japan), or -1 while the clock isn't set. */
+/* The local hour (CONFIG_MUSE_PRESENCE_TZ), or -1 while the clock isn't set. */
 static int local_hour(void)
 {
     time_t t = time(NULL);
@@ -190,7 +193,7 @@ static void start_clock(void)
         return;
     }
     started = true;
-    setenv("TZ", "JST-9", 1);
+    setenv("TZ", CONFIG_MUSE_PRESENCE_TZ, 1);
     tzset();
     esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     if (esp_netif_sntp_init(&c) != ESP_OK) {
@@ -327,6 +330,11 @@ const char *muse_presence_command(const char *sub, const char *v)
     if (!*sub) {
         if (!strcmp(v, "1") || !strcmp(v, "0")) {
             s_on = v[0] == '1';
+            if (!s_on) {
+                portENTER_CRITICAL(&s_lock);
+                s_greet_ready = false;   /* turned off: nothing waiting is said */
+                portEXIT_CRITICAL(&s_lock);
+            }
             save();
             if (s_on) {
                 start_task();
@@ -369,9 +377,12 @@ bool muse_presence_take_greeting(char *out, size_t cap)
 {
     bool got = false;
     int64_t now = esp_timer_get_time();
+    /* Said only while presence is on and the gadget is on the home Wi-Fi,
+     * checked again now, as it goes. */
+    bool may = s_on && muse_presence_at_home();
     portENTER_CRITICAL(&s_lock);
-    if (s_greet_ready && now - s_greet_since_us > GREET_EXPIRE_US) {
-        s_greet_ready = false;   /* too late to say it */
+    if (s_greet_ready && (!may || now - s_greet_since_us > GREET_EXPIRE_US)) {
+        s_greet_ready = false;   /* off, away, or too late to say it */
     }
     if (s_greet_ready && now >= s_greet_at_us) {
         strlcpy(out, s_greet, cap);
@@ -386,7 +397,7 @@ void muse_presence_greeting_done(bool delivered)
 {
     bool retry;
     portENTER_CRITICAL(&s_lock);
-    retry = !delivered && ++s_greet_tries < GREET_TRIES;
+    retry = !delivered && s_on && ++s_greet_tries < GREET_TRIES;
     if (retry) {
         s_greet_ready = true;
         s_greet_at_us = esp_timer_get_time() + GREET_RETRY_US;

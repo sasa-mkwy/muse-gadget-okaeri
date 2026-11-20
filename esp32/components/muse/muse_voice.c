@@ -492,6 +492,7 @@ static bool hatch_reply(bool *delivered)
     static char page[MUSE_CAPTION_MAX];
     char incomplete[sizeof(text)] = "";
     bool done = false, speaking = false, replied = false;
+    bool keeping = false;   /* local: this reply's speech is being kept for replay */
     size_t played = 0;
     int64_t t0 = esp_timer_get_time();
     *delivered = false;
@@ -551,14 +552,21 @@ static bool hatch_reply(bool *delivered)
         if (n) {
             if (!speaking) {
                 speaking = true;
-                new_reply(NULL);
                 muse_state_set_mode(MUSE_MODE_SPEAKING);
                 ESP_LOGI(TAG, "reply audio after %.2fs", (esp_timer_get_time() - t0) / 1e6);
             }
             muse_state_set_level(muse_audio_level(buf, n));
             muse_audio_write(buf, n);
             played += n;
-            keep_reply(buf, n);
+            /* Kept for the keypad's replay only once there's speech: a
+             * caption-only reply (paced silence) leaves the last one as it was. */
+            if (muse_hatch_turn_audible()) {
+                if (!keeping) {
+                    keeping = true;
+                    new_reply(NULL);
+                }
+                keep_reply(buf, n);
+            }
         } else if (done) {
             break;
         } else if (speaking) {
