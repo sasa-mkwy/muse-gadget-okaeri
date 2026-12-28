@@ -14,6 +14,7 @@ the changes are marked with `Local:` / `local` comments.
 | `README.md`, `README.ja.md` | This mod's README, in English and Japanese (the upstream one moved to `README.sdk.md`) |
 | `CHANGES-okaeri.md` | This list |
 | `docs/media/okaeri.mp4`, `keypad.mp4` (+ `.jpg` thumbnails) | Demo videos for the README |
+| `esp32/avatar/okaeri/muse_pixel.c` | OKAERI's own character, a dog (`MUSE_AVATAR_OKAERI`) |
 | `esp32/components/muse/muse_presence.c`, `.h` | "okaeri" (welcome back): BLE presence and the greeting |
 | `esp32/components/muse/muse_presence_core.c`, `.h` | Presence logic without ESP-IDF (host-tested) |
 | `esp32/components/muse/muse_hidkey.c`, `.h` | BLE HID keypad as buttons (F17 / F18 / F19) |
@@ -26,8 +27,8 @@ the changes are marked with `Local:` / `local` comments.
 | File | What |
 |---|---|
 | `README.md` → `README.sdk.md` | Upstream README, moved unchanged |
-| `esp32/components/muse/CMakeLists.txt` | Builds the added sources and the DotGothic16 font |
-| `esp32/components/muse/Kconfig` | `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME`, `MUSE_PRESENCE_TZ`; live calls move static buffers to PSRAM (upstream #498) |
+| `esp32/components/muse/CMakeLists.txt` | Builds the added sources, OKAERI's avatar and the DotGothic16 font |
+| `esp32/components/muse/Kconfig` | `MUSE_MOD_VERSION`, `MUSE_AVATAR_OKAERI`, `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME`, `MUSE_PRESENCE_TZ`; live calls move static buffers to PSRAM (upstream #498) |
 | `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself; whether a turn has speech yet; every turn goes to the set chat |
 | `esp32/components/muse/muse_chat_priv.h` | Voice notes from this gadget are named `m5stack_voice_note.wav` |
 | `esp32/components/muse/muse_chat_link.c` | `muse_hatch_turn_audible()` for builds without the voice session |
@@ -37,7 +38,7 @@ the changes are marked with `Local:` / `local` comments.
 | `esp32/components/muse/muse_ble.c`, `.h` | Commands for presence, the keypad, `spoken` and `chat.thread` (over BLE, and over serial through the same handler) |
 | `esp32/components/muse/muse_input.c`, `.h` | Keypad screen sleep / wake; `gtts.*` debug commands (`MUSE_GADGET_TTS_DEBUG` only) |
 | `esp32/components/muse/muse_settings.c`, `.h` | `chat.thread`, spoken replies and auto-sleep settings, kept in NVS |
-| `esp32/components/muse/muse_settings_ui.c` | Auto-sleep and Voice from VM switches |
+| `esp32/components/muse/muse_settings_ui.c` | Auto-sleep and Voice from VM switches; this mod's version |
 | `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont (and accented letters) behind it |
-| `esp32/devices/sdkconfig.muse-m5stack-cores3` | Japanese captions, spoken replies, BLE observer / central for presence and the keypad, live calls, no OTA |
+| `esp32/devices/sdkconfig.muse-m5stack-cores3` | Japanese captions, spoken replies, BLE observer / central for presence and the keypad, live calls, no OTA, OKAERI's avatar |
 | `esp32/tests/*` (other files listed by `git diff 463bd2a --stat`) | Test fakes and expectations updated for the above |

@@ -138,8 +138,23 @@ Updates over the air are off (`CONFIG_HOMEHUB_OTA_ENABLED=n`), so an official im
 
 ## Avatar
 
-No avatar (face images) is included. Put your own in `esp32/components/muse/avatar/` with the upstream SDK's steps
-([`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md), `tools/muse/avatar.py`).
+OKAERI has a character of its own: a little dog with a house-shaped tag on its collar, waiting at home for you.
+It's drawn by [`esp32/avatar/okaeri/muse_pixel.c`](esp32/avatar/okaeri/muse_pixel.c) and is under the Apache License 2.0, like the rest of this mod.
+After 2 minutes with nothing happening it dozes off (if the screen stays on).
+
+- **The upstream SDK's default avatar**: build with `CONFIG_MUSE_AVATAR_OKAERI=n` in `esp32/devices/sdkconfig.muse-m5stack-cores3`
+  (delete `esp32/build-muse-m5stack-cores3/sdkconfig` first if you have built before). That character is Meta's and isn't covered by the Apache License, so it isn't in the ready-made firmware.
+- **Your own avatar**: put it in `esp32/components/muse/avatar/` with the upstream SDK's steps
+  ([`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md), `tools/muse/avatar.py`). It's used before the dog.
+
+## Install from M5Burner
+
+1. In M5Burner, find OKAERI, download it and burn it to the CoreS3 SE. **This erases the board's settings** (Wi-Fi, pairing), as the file covers the whole start of the flash.
+2. Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) (read the [terms](https://gadgets.muse.ai/sdk-terms)).
+3. Open the board's USB serial port at 115200 baud in any serial terminal and send `>sdk_token=mgst_...` once. It answers `@sdk_token ok` and restarts.
+4. In the Muse app, turn on Developer mode, then add the gadget in Settings > Devices.
+
+**To go back** to the official firmware, burn M5Stack's "Muse-Gadget For CoreS3" from M5Burner.
 
 ## Build and flash
 

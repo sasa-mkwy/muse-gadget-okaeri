@@ -135,8 +135,23 @@ DotGothic16 にない字は、上流 SDK の Unifont で表示します。
 
 ## アバター
 
-アバター（顔の画像）は同梱していません。上流 SDK の手順（[`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)、`tools/muse/avatar.py`）で、
-`esp32/components/muse/avatar/` に自分のアバターを入れてください。
+OKAERI にはオリジナルのキャラクターがいます。首輪におうちの形の札をつけて、家で帰りを待っている犬です。
+[`esp32/avatar/okaeri/muse_pixel.c`](esp32/avatar/okaeri/muse_pixel.c) が描いていて、この改造版のほかの部分と同じ Apache License 2.0 です。
+2 分間なにもしないと、居眠りします（画面がついたままの場合）。
+
+- **上流 SDK の標準アバターに戻す**: `esp32/devices/sdkconfig.muse-m5stack-cores3` で `CONFIG_MUSE_AVATAR_OKAERI=n` にしてビルドします
+  （前にビルドしたことがあれば、先に `esp32/build-muse-m5stack-cores3/sdkconfig` を消してください）。このキャラクターは Meta のもので、Apache License の対象外のため、配布用の完成品ファームには入れていません。
+- **自分のアバターにする**: 上流 SDK の手順（[`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)、`tools/muse/avatar.py`）で、
+  `esp32/components/muse/avatar/` に入れてください。犬より優先して使われます。
+
+## M5Burner から入れる
+
+1. M5Burner で OKAERI を探してダウンロードし、CoreS3 SE に書き込みます。**本体の設定（Wi-Fi やペアリング）は消えます**。ファイルがフラッシュの先頭からまるごと上書きするためです。
+2. [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) で、自分の SDK トークンを取得します（[規約](https://gadgets.muse.ai/sdk-terms)も読んでください）。
+3. シリアルターミナルで本体の USB シリアルを 115200 baud で開き、`>sdk_token=mgst_...` を一度だけ送ります。`@sdk_token ok` と返事が来て再起動します。
+4. Muse アプリで Developer mode をオンにしてから、Settings > Devices でガジェットを追加します。
+
+**公式のファームに戻すには**、M5Burner で M5Stack の「Muse-Gadget For CoreS3」を書き込んでください。
 
 ## ビルドと書き込み
 

@@ -75,3 +75,7 @@ CONFIG_MUSE_REALTIME_VOICE=y
 CONFIG_MUSE_REALTIME_VOICE_APP_ID="hatch-web"
 # Local: no over-the-air updates, so an official image never replaces this mod.
 CONFIG_HOMEHUB_OTA_ENABLED=n
+# Local: OKAERI's dog as the avatar (n: the upstream SDK's default avatar)
+CONFIG_MUSE_AVATAR_OKAERI=y
+# Local: shown in Settings. Keep it the same as the version on M5Burner.
+CONFIG_MUSE_MOD_VERSION="OKAERI 1.0.0"

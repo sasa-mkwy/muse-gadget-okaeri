@@ -1657,8 +1657,15 @@ static void tick_home(void)
     }
 #endif
 
-    snprintf(buf, sizeof(buf), narrow_panel() ? "Muse %s\n%s" : "Muse %s  -  %s", esp_app_get_description()->version,
-             w.state == MUSE_WIFI_CONNECTED ? w.ip : "offline");
+    const char *ip = w.state == MUSE_WIFI_CONNECTED ? w.ip : "offline";
+#ifdef CONFIG_MUSE_MOD_VERSION
+    if (CONFIG_MUSE_MOD_VERSION[0]) {   /* local: this mod's own version */
+        snprintf(buf, sizeof(buf), narrow_panel() ? "%s\n%s" : "%s  -  %s", CONFIG_MUSE_MOD_VERSION, ip);
+        set_text(s_about, buf);
+        return;
+    }
+#endif
+    snprintf(buf, sizeof(buf), narrow_panel() ? "Muse %s\n%s" : "Muse %s  -  %s", esp_app_get_description()->version, ip);
     set_text(s_about, buf);
 }
 

@@ -293,6 +293,25 @@ menu "Muse"
             per capture. devices/sdkconfig.muse-waveshare-p4-lcd35-camera
             turns it on with the sensor's settings.
 
+    config MUSE_MOD_VERSION
+        string "This mod's name and version, shown in Settings (local)"
+        depends on MUSE_ENABLED
+        default ""
+        help
+            Shown at the bottom of Settings in place of the upstream SDK's
+            version. Empty shows the SDK's. Only for display: what the board
+            reports to the Muse app is still the SDK's version (version.txt).
+
+    config MUSE_AVATAR_OKAERI
+        bool "Draw OKAERI's dog instead of the default avatar (local)"
+        depends on MUSE_ENABLED
+        default n
+        help
+            The character in avatar/okaeri/muse_pixel.c. Turn it off for the
+            upstream SDK's default avatar (avatar/muse_pixel.c), which is
+            Meta's character. An avatar of your own in
+            components/muse/avatar/muse_pixel.c is used before either.
+
     config MUSE_CJK_FONT
         bool "Show Chinese, Japanese and Korean in captions"
         depends on MUSE_ENABLED
