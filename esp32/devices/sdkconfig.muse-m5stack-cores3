@@ -60,6 +60,7 @@ CONFIG_MUSE_CJK_FONT=y
 CONFIG_MUSE_CJK_FONT_DOTGOTHIC=y
 # Local: speak replies from MP3s the VM bridge prepares (components/muse/Kconfig)
 CONFIG_MUSE_GADGET_TTS=y
+CONFIG_MUSE_OWN_VOICE=y
 CONFIG_MUSE_GADGET_TTS_DIR="workspace/gadget-tts"
 # Local: hear nearby phones' BLE advertisements (components/muse/muse_presence.c)
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=y

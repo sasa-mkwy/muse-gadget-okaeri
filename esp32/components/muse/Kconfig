@@ -476,7 +476,8 @@ menu "Muse"
             whitespace trimmed). The board polls MUSE_GADGET_TTS_DIR/<key>.json
             on the VM through Home Link's GET /fs/raw, then reads the MP3
             parts it lists and plays them through the usual reply audio path.
-            With no manifest within 3 minutes the reply is shown as text, as
+            With no manifest within 3 minutes (30 seconds with
+            MUSE_OWN_VOICE, which then speaks the reply) it is shown as text, as
             before, and once the turn is over Muse gets a typed note saying so
             ("【M5Stack】声が届きませんでした：<reply start>", "no voice reached
             the gadget"); its answer goes to the serial console only.
@@ -496,6 +497,18 @@ menu "Muse"
             the VM (gtts.write), to check the route while developing. They go
             past what the spoken replies need, so leave this off in builds you
             give to others.
+
+    config MUSE_OWN_VOICE
+        bool "Speak replies in Muse's own voice (local)"
+        depends on MUSE_HATCH
+        default n
+        help
+            Local addition. With the speaker on, voice notes and the gadget's
+            own messages ask for a voice reply, and the board plays the MP3 of
+            it from the VM's GET /api/voice/tts-stream, as the Linux client's
+            stream_tts does. With MUSE_GADGET_TTS turned on, the VM's MP3s come
+            first and this speaks when there are none. If Muse gives no speech
+            the reply is shown as text. Typed turns stay text.
 
     config MUSE_PRESENCE_NAME
         string "Name used in the welcome-back (okaeri) note to Muse (local)"

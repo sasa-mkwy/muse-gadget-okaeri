@@ -85,8 +85,10 @@ static inline void muse_chat_reject(muse_chat_rejected_t *rejected, const char *
 #define MUSE_HATCH_NOTE_FILENAME "m5stack_voice_note.wav"
 
 /* A voice note is a POST /chat/stream body: NOTE_HEAD, a base64 WAV, NOTE_TAIL. */
-#define MUSE_HATCH_NOTE_HEAD \
-    "{\"message\":\"\",\"output_modality\":\"text\",\"device\":\"" MUSE_CHAT_SPOKEN_DEVICE "\"," \
+#define MUSE_HATCH_NOTE_HEAD MUSE_HATCH_NOTE_HEAD_AS("text")
+/* The same, asking for the reply in `modality` ("text" or "voice"). */
+#define MUSE_HATCH_NOTE_HEAD_AS(modality) \
+    "{\"message\":\"\",\"output_modality\":\"" modality "\",\"device\":\"" MUSE_CHAT_SPOKEN_DEVICE "\"," \
     "\"items\":[{\"type\":\"file\"," \
     "\"mime_type\":\"audio/wav\",\"filename\":\"" MUSE_HATCH_NOTE_FILENAME "\",\"data_base64\":\""
 #define MUSE_HATCH_NOTE_TAIL "\"}]}"

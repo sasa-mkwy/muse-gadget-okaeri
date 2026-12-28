@@ -245,6 +245,7 @@ struct turn_t {
 #endif
     bool text;               /* typed at the console: the reply goes there, unspoken */
     bool spoken;             /* local: the VM's voice was on as the turn began (muse_settings_gadget_tts) */
+    bool voice;              /* local: asks for a voice reply, which Muse's own voice can speak (MUSE_OWN_VOICE) */
     bool end_requested, end_sent, chat_posted, acked;
     int64_t dict_id, chat_id;
     int64_t start_us, end_sent_us, chat_us, last_event_us, last_content_us;
@@ -301,6 +302,12 @@ static void gt_poll(void);
 static void gt_cancel(void);
 static bool gt_busy(void);
 static void gt_send_notice(void);
+#endif
+#if CONFIG_MUSE_OWN_VOICE
+/* Local: replies spoken in Muse's own voice (the section before start_tts). */
+static bool ov_begin(int i);
+static void ov_end(int i, bool ok, int status);
+static void ov_poll(void);
 #endif
 static int16_t *s_pcm;       /* MINIMP3_MAX_SAMPLES_PER_FRAME */
 static int16_t *s_pcm16;     /* resampled output */
@@ -1084,6 +1091,9 @@ static bool turn_start(uint32_t gen, bool text)
     s_turn.spoken = muse_settings_gadget_tts();   /* turning it on counts from the next turn */
     gt_turn_reset();
 #endif
+#if CONFIG_MUSE_OWN_VOICE
+    s_turn.voice = !text && muse_settings_speaker_on();
+#endif
     memset(s_marks, 0, sizeof(s_marks));
     s_reply_shown[0] = '\0';
     s_turn.start_us = now_us();
@@ -1203,10 +1213,11 @@ static bool open_note(void)
         return false;
     }
     /* Local: {"session_id":"<chat>", then NOTE_HEAD without its "{". */
-    char head[sizeof("{\"session_id\":\"\",") + MUSE_THREAD_MAX + sizeof(MUSE_HATCH_NOTE_HEAD)];
+    const char *note_head = s_turn.voice ? MUSE_HATCH_NOTE_HEAD_AS("voice") : MUSE_HATCH_NOTE_HEAD;
+    char head[sizeof("{\"session_id\":\"\",") + MUSE_THREAD_MAX + sizeof(MUSE_HATCH_NOTE_HEAD_AS("voice"))];
     int n = s_chat_thread[0]
-        ? snprintf(head, sizeof(head), "{\"session_id\":\"%s\",%s", s_chat_thread, MUSE_HATCH_NOTE_HEAD + 1)
-        : snprintf(head, sizeof(head), "%s", MUSE_HATCH_NOTE_HEAD);
+        ? snprintf(head, sizeof(head), "{\"session_id\":\"%s\",%s", s_chat_thread, note_head + 1)
+        : snprintf(head, sizeof(head), "%s", note_head);
     if (n <= 0 || (size_t)n >= sizeof(head)) {
         return false;
     }
@@ -1312,7 +1323,7 @@ static void post_chat(const char *text)
     }
     ESP_LOGI(TAG, "heard: \"%s\"", text);
     emit(MUSE_HATCH_EV_HEARD, text);
-    send_chat(text, "text", true);
+    send_chat(text, s_turn.voice ? "voice" : "text", true);
 }
 
 /* A typed turn: the text goes straight to the chat. */
@@ -1650,6 +1661,36 @@ static void on_chat_ack(stream_t *s)
     emit(MUSE_HATCH_EV_SENT, nullptr);
 }
 
+#if CONFIG_MUSE_GADGET_TTS || CONFIG_MUSE_OWN_VOICE
+/* Local: message i is about to be spoken; its MP3 goes to tts_data(). */
+static void speech_begin(int i)
+{
+    msg_t &m = s_turn.msgs[i];
+    m.tts = TTS_ACTIVE;
+    m.pcm_start = s_turn.pcm_out;
+    m.pcm_frames = 0;
+    s_turn.tts_msg = i;
+    s_turn.silent = false;
+    s_turn.mp3_len = 0;
+    s_turn.mp3_ended = false;
+    s_turn.kbps = 0;
+    s_turn.down_rate = 0;
+    mp3dec_init(&s_turn.dec);
+}
+
+static void tts_data(const uint8_t *data, size_t len);
+
+/* Local: message i is shown at reading pace, in silence, after speech failed. */
+static void pace_begin(int i)
+{
+    msg_t &m = s_turn.msgs[i];
+    size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + i * TEXT_MAX) : m.len;
+    m.pcm_start = s_turn.pcm_out;
+    m.pcm_frames = (uint32_t)(shown * MIC_RATE / TEXT_CHARS_PER_S);
+    s_turn.silent = true;
+}
+#endif
+
 /* ---- Gadget TTS (local addition, CONFIG_MUSE_GADGET_TTS) ----
  *
  * A bridge on the VM watches Muse's replies, synthesises each one a sentence
@@ -1663,14 +1704,13 @@ static void on_chat_ack(stream_t *s)
  * and a Range of GT_READ_LEN (the route display.draw_file uses; POST /fs/read
  * is refused to gadget credentials) and feeds the MP3 to tts_data(). Link's callback runs on Link's task: it only
  * copies the response into s_gt_rx under a lock; everything else runs here,
- * on hatch_task. No manifest in GT_MANIFEST_WAIT_US: the reply is shown as
- * text at reading pace, as without this option.
+ * on hatch_task. No manifest in GT_MANIFEST_WAIT_US: Muse's own voice speaks
+ * the reply (CONFIG_MUSE_OWN_VOICE), or it's shown as text at reading pace, as
+ * without this option.
  */
 #if CONFIG_MUSE_GADGET_TTS
 #include "freertos/semphr.h"
 #include "psa/crypto.h"
-
-static void tts_data(const uint8_t *data, size_t len);
 
 #define GT_KEYS 3                                /* display_text, content, the streamed text */
 #define GT_TEXT_MAX (16 * 1024)                  /* streamed text kept per message for its key */
@@ -1678,7 +1718,11 @@ static void tts_data(const uint8_t *data, size_t len);
 #define GT_MANIFEST_LEN (8 * 1024)
 #define GT_RX_MAX (12 * 1024)
 #define GT_MAX_PARTS 48
+#if CONFIG_MUSE_OWN_VOICE
+#define GT_MANIFEST_WAIT_US (30 * 1000000LL)     /* it's written before the parts; then Muse's own voice */
+#else
 #define GT_MANIFEST_WAIT_US (180 * 1000000LL)
+#endif
 #define GT_PART_WAIT_US (60 * 1000000LL)
 #define GT_RETRY_US (1000 * 1000LL)              /* not there yet: ask again after this */
 #define GT_REQ_TIMEOUT_US (15 * 1000000LL)
@@ -2108,7 +2152,8 @@ static void gt_send_notice(void)
     text_begin(notice);
 }
 
-/* Gives up on speech: the message is shown at reading pace, as without this. */
+/* Gives up on the VM's MP3s: Muse's own voice speaks the message, or it's
+ * shown at reading pace, as without this. */
 static void gt_to_silent(const char *why)
 {
     int i = s_gt.msg;
@@ -2117,20 +2162,22 @@ static void gt_to_silent(const char *why)
     if (i < 0 || i != s_turn.tts_msg) {
         return;
     }
-    msg_t &m = s_turn.msgs[i];
     if (s_gt.any_audio) {
         ESP_LOGW(TAG, "gadget tts: %s; ending the speech here", why);
         s_turn.mp3_ended = true;
         return;
     }
+#if CONFIG_MUSE_OWN_VOICE
+    if (ov_begin(i)) {
+        ESP_LOGW(TAG, "gadget tts: %s; using Muse's own voice", why);
+        return;
+    }
+#endif
     ESP_LOGW(TAG, "gadget tts: %s; showing the reply as text", why);
     if (muse_settings_gadget_tts()) {   /* turned off while waiting: nothing to report */
         gt_queue_notice(i);
     }
-    size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + i * TEXT_MAX) : m.len;
-    m.pcm_start = s_turn.pcm_out;
-    m.pcm_frames = (uint32_t)(shown * MIC_RATE / TEXT_CHARS_PER_S);
-    s_turn.silent = true;
+    pace_begin(i);
 }
 
 static bool gt_begin(int i)
@@ -2689,6 +2736,114 @@ extern "C" void muse_gadget_tts_probe(const char *name)
 #endif /* CONFIG_MUSE_GADGET_TTS_DEBUG */
 #endif /* CONFIG_MUSE_GADGET_TTS */
 
+#if CONFIG_MUSE_OWN_VOICE
+/* ---- Muse's own voice (local addition, CONFIG_MUSE_OWN_VOICE) ----
+ *
+ * GET /api/voice/tts-stream?message_id=ID gives a reply's speech as MP3, as
+ * in linux/src/musegadget/link_client.py (stream_tts); an older VM has it at
+ * /voice/tts-stream. Only a reply asked for with "output_modality":"voice"
+ * has any. The MP3 comes in on the session's own stream (K_TTS) into
+ * tts_data(). Nothing usable: the reply is shown as text at reading pace.
+ */
+#define OV_QUIET_US (20 * 1000000LL)   /* nothing arriving with nothing left to play: give up */
+
+static const char *const OV_PATHS[] = { "/api/voice/tts-stream", "/voice/tts-stream" };
+static int s_ov_path;                  /* the one being asked */
+static int64_t s_ov_id;                /* its stream, 0 = none */
+static int64_t s_ov_rx_us;             /* it last had something to play, or was opened */
+
+static bool ov_open(int i)
+{
+    static const char HEX[] = "0123456789ABCDEF";
+    char path[48 + 3 * sizeof(s_turn.msgs[0].id)];
+    size_t n = (size_t)snprintf(path, sizeof(path), "%s?message_id=", OV_PATHS[s_ov_path]);
+    for (const char *c = s_turn.msgs[i].id; *c && n + 4 < sizeof(path); c++) {
+        unsigned char u = (unsigned char)*c;
+        if ((u >= '0' && u <= '9') || (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || strchr("-_.~", u)) {
+            path[n++] = (char)u;
+        } else {
+            path[n++] = '%';
+            path[n++] = HEX[u >> 4];
+            path[n++] = HEX[u & 15];
+        }
+    }
+    path[n] = '\0';
+    s_ov_rx_us = now_us();
+    s_ov_id = open_stream(K_TTS, "GET", path, nullptr, "audio/mpeg", nullptr, true);
+    stream_t *s = s_ov_id ? find_stream(s_ov_id) : nullptr;
+    if (!s) {
+        s_ov_id = 0;
+        return false;
+    }
+    s->msg = i;
+    return true;
+}
+
+/* Asks for message i's speech. False: it can't be spoken this way. */
+static bool ov_begin(int i)
+{
+    if (!s_turn.voice || s_turn.text || i < 0 || i >= s_turn.nmsgs || !s_turn.msgs[i].id[0] ||
+        !muse_settings_speaker_on()) {
+        return false;
+    }
+    s_ov_path = 0;
+    if (!ov_open(i)) {
+        return false;
+    }
+    speech_begin(i);
+    return true;
+}
+
+/* No speech after all: message i is shown at reading pace. */
+static void ov_to_silent(int i)
+{
+#if CONFIG_MUSE_GADGET_TTS
+    if (s_turn.spoken && muse_settings_gadget_tts()) {
+        gt_queue_notice(i);
+    }
+#endif
+    s_turn.mp3_len = 0;
+    s_turn.mp3_ended = false;
+    pace_begin(i);
+}
+
+/* The stream for message i closed. */
+static void ov_end(int i, bool ok, int status)
+{
+    s_ov_id = 0;
+    if (!ok && status == 404 && s_ov_path == 0) {
+        s_ov_path = 1;
+        if (ov_open(i)) {
+            return;
+        }
+    }
+    if (!ok) {
+        ESP_LOGW(TAG, "own voice: message %d ended early (HTTP %d)", i, status);
+    }
+    s_turn.mp3_ended = true;   /* decode() plays what came, or finds there's nothing to play */
+}
+
+static void ov_poll(void)
+{
+    if (!s_ov_id) {
+        return;
+    }
+    stream_t *s = find_stream(s_ov_id);
+    if (!s || s->msg != s_turn.tts_msg) {
+        s_ov_id = 0;   /* the turn ended, which reset the stream */
+        return;
+    }
+    if (s_turn.mp3_len > MP3_HOLD) {
+        s_ov_rx_us = now_us();
+    } else if (now_us() - s_ov_rx_us > OV_QUIET_US) {
+        ESP_LOGW(TAG, "own voice: message %d stalled", s_turn.tts_msg);
+        send_reset(s_ov_id);
+        s_ov_id = 0;
+        s_turn.mp3_ended = true;
+    }
+}
+#endif /* CONFIG_MUSE_OWN_VOICE */
+
 /* ---- Turn: speech ---- */
 
 static void start_tts(void)
@@ -2703,16 +2858,14 @@ static void start_tts(void)
         }
 #if CONFIG_MUSE_GADGET_TTS
         if (gt_begin(i)) {
-            m.tts = TTS_ACTIVE;
-            s_turn.tts_msg = i;
-            s_turn.silent = false;
-            m.pcm_start = s_turn.pcm_out;
-            m.pcm_frames = 0;
-            s_turn.mp3_len = 0;
-            s_turn.mp3_ended = false;
-            s_turn.kbps = 0;
-            s_turn.down_rate = 0;
-            mp3dec_init(&s_turn.dec);
+            speech_begin(i);
+            show_reply_start(m);
+            return;
+        }
+#endif
+#if CONFIG_MUSE_OWN_VOICE
+        if (ov_begin(i)) {
+            ESP_LOGI(TAG, "speaking message %s (%u chars)", m.id, (unsigned)m.len);
             show_reply_start(m);
             return;
         }
@@ -2761,16 +2914,23 @@ static void tts_data(const uint8_t *data, size_t len)
 static void tts_end(stream_t *s, bool ok)
 {
     int i = s->msg;
+#if CONFIG_MUSE_OWN_VOICE
+    int status = s->status;
+#endif
     close_stream(s);
     if (i < 0 || i != s_turn.tts_msg) {
         return;
     }
+#if CONFIG_MUSE_OWN_VOICE
+    ov_end(i, ok, status);
+#else
     if (ok) {
         s_turn.mp3_ended = true;   /* decode() drains the rest, then finishes */
     } else {
         s_turn.msgs[i].tts = TTS_FINISHED;
         s_turn.tts_msg = -1;
     }
+#endif
 }
 
 /* Speaker off: queues the shown message's silence while the reply buffer has room. */
@@ -2852,6 +3012,13 @@ static void decode(void)
         m.pcm_frames = s_turn.pcm_out - m.pcm_start + rest;
     }
     if (s_turn.mp3_ended && !s_turn.mp3_len) {
+#if CONFIG_MUSE_OWN_VOICE
+        if (s_turn.pcm_out == m.pcm_start) {   /* not one sample: still show the reply */
+            ESP_LOGW(TAG, "no speech for message %d; showing it as text", s_turn.tts_msg);
+            ov_to_silent(s_turn.tts_msg);
+            return;
+        }
+#endif
         m.pcm_frames = s_turn.pcm_out - m.pcm_start;
         m.tts = TTS_FINISHED;
         s_turn.tts_msg = -1;
@@ -2878,13 +3045,17 @@ static void check_turn(void)
         }
     }
     int64_t cap_us = text ? TEXT_TURN_CAP_US : TURN_CAP_US;
-#if CONFIG_MUSE_GADGET_TTS
+#if CONFIG_MUSE_GADGET_TTS || CONFIG_MUSE_OWN_VOICE
     /* Spoken replies are synthesised a sentence at a time on the VM: allow for
      * it. Once given, the extra time stays for the rest of the turn (keyed by
      * its start), so a manifest that never came still leaves time to show the
      * reply as text afterwards. */
     static int64_t extended_turn_us;
-    if (gt_busy() || (s_turn.tts_msg >= 0 && !s_turn.silent)) {
+    bool waiting = false;
+#if CONFIG_MUSE_GADGET_TTS
+    waiting = gt_busy();
+#endif
+    if (waiting || (s_turn.tts_msg >= 0 && !s_turn.silent)) {
         extended_turn_us = s_turn.start_us;
     }
     if (extended_turn_us && extended_turn_us == s_turn.start_us) {
@@ -3172,7 +3343,7 @@ static void spoken_begin(uint32_t gen, const char *text)
     }
     ESP_LOGI(TAG, "gadget's own spoken turn: %u bytes", (unsigned)strlen(text));
     mark(M_RELEASE);   /* the timing log counts from here, as from a release */
-    send_chat(text, "text", true);
+    send_chat(text, s_turn.voice ? "voice" : "text", true);
     if (s_turn.phase == P_WAIT_REPLY) {
         mark(M_SENT);
     }
@@ -3300,6 +3471,9 @@ static void hatch_task(void *arg)
             start_tts();
 #if CONFIG_MUSE_GADGET_TTS
             gt_poll();
+#endif
+#if CONFIG_MUSE_OWN_VOICE
+            ov_poll();
 #endif
             decode();
         }
