@@ -2168,9 +2168,15 @@ static void frame_tick(lv_timer_t *timer)
         ((mode == MUSE_MODE_LISTENING) != (muse_voice_call_view() == MUSE_VOICE_VIEW_LISTENING))) level = 0;
     s_level += (level - s_level) * (level > s_level ? 0.6f : 0.2f);
 
+    float pose_t = now;
+#if CONFIG_MUSE_AVATAR_OKAERI
+    /* Local: a float of seconds gets too coarse to animate with after days of
+     * uptime. OKAERI's dog takes a clock that starts over every hour. */
+    pose_t = (float)(esp_timer_get_time() % 3600000000LL) / 1e6f;
+#endif
     muse_pose_t pose = {
         .mode = mode,
-        .t = now,
+        .t = pose_t,
         .mode_t = mode_t,
         .level = s_level,
         .happy = muse_state_happiness(),

@@ -122,6 +122,14 @@ static lv_obj_t *s_ble_sw, *s_ble_status;
 #if CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && CONFIG_MUSE_REALTIME_VOICE
 static lv_obj_t *s_notes_sw;
 #endif
+#ifdef CONFIG_MUSE_MOD_VERSION
+#define MOD_VERSION CONFIG_MUSE_MOD_VERSION
+#else
+#define MOD_VERSION ""
+#endif
+#if CONFIG_MUSE_GADGET_TTS
+static lv_obj_t *s_gadget_tts_sw;   /* local */
+#endif
 static lv_obj_t *s_spk_sw, *s_vol_val, *s_vol_sl, *s_gain_val, *s_gain_sl, *s_bright_val, *s_bright_sl, *s_mic_bar, *s_mic_val;
 
 /* Sleep page. */
@@ -1316,7 +1324,7 @@ static void build_sound_page(lv_obj_t *tile)
         s_spk_sw = switch_row(list, "Speaker", muse_settings_speaker_on(), on_speaker_sw);
         s_vol_sl = slider(list, "Volume", 0, 100, muse_settings_volume(), &s_vol_val, on_volume);
 #if CONFIG_MUSE_GADGET_TTS
-        switch_row(list, "Voice from VM", muse_settings_gadget_tts(), on_gadget_tts_sw);   /* local */
+        s_gadget_tts_sw = switch_row(list, "Voice from VM", muse_settings_gadget_tts(), on_gadget_tts_sw);   /* local */
         note(list, "Speaks replies from MP3s your VM prepares. Off: captions only.");
 #endif
     }
@@ -1363,6 +1371,11 @@ static void tick_sound(void)
     if (s_spk_sw && on != lv_obj_has_state(s_spk_sw, LV_STATE_CHECKED)) {
         lv_obj_set_state(s_spk_sw, LV_STATE_CHECKED, on);
     }
+#if CONFIG_MUSE_GADGET_TTS
+    if (s_gadget_tts_sw && muse_settings_gadget_tts() != lv_obj_has_state(s_gadget_tts_sw, LV_STATE_CHECKED)) {
+        lv_obj_set_state(s_gadget_tts_sw, LV_STATE_CHECKED, muse_settings_gadget_tts());   /* also set by >spoken= */
+    }
+#endif
     if (muse_board->epaper) return;
     float db = muse_voice_monitor_db();
     int v = (int)(db + 70.0f);
@@ -1658,14 +1671,11 @@ static void tick_home(void)
 #endif
 
     const char *ip = w.state == MUSE_WIFI_CONNECTED ? w.ip : "offline";
-#ifdef CONFIG_MUSE_MOD_VERSION
-    if (CONFIG_MUSE_MOD_VERSION[0]) {   /* local: this mod's own version */
-        snprintf(buf, sizeof(buf), narrow_panel() ? "%s\n%s" : "%s  -  %s", CONFIG_MUSE_MOD_VERSION, ip);
-        set_text(s_about, buf);
-        return;
+    if (MOD_VERSION[0]) {   /* local: this mod's own version */
+        snprintf(buf, sizeof(buf), narrow_panel() ? "%s\n%s" : "%s  -  %s", MOD_VERSION, ip);
+    } else {
+        snprintf(buf, sizeof(buf), narrow_panel() ? "Muse %s\n%s" : "Muse %s  -  %s", esp_app_get_description()->version, ip);
     }
-#endif
-    snprintf(buf, sizeof(buf), narrow_panel() ? "Muse %s\n%s" : "Muse %s  -  %s", esp_app_get_description()->version, ip);
     set_text(s_about, buf);
 }
 

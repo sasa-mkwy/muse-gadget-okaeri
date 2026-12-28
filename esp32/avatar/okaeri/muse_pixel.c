@@ -627,11 +627,11 @@ void muse_pixel_render(const muse_pose_t *p)
 {
     static muse_speaking_t speech;
     static float last_t, wag, lift[2];
-    float t = p->t, dt = last_t > 0 ? clampf(t - last_t, 0, 0.2f) : 0.04f;
+    float t = p->t, dt = last_t > 0 && t > last_t ? clampf(t - last_t, 0, 0.2f) : 0.04f;   /* t may start over */
     last_t = t;
 
     muse_mode_t mode = p->mode;
-    bool joy = p->happy > 0.2f && mode != MUSE_MODE_ERROR;
+    bool joy = p->happy > 0.2f && mode != MUSE_MODE_ERROR && mode != MUSE_MODE_OFF;
     bool working = mode == MUSE_MODE_THINKING && p->working > 0.5f;
     bool doze = !joy && mode == MUSE_MODE_IDLE && p->mode_t > DOZE_AFTER;
     muse_speaking_update(&speech, mode == MUSE_MODE_SPEAKING, dt, p->mode_t, p->level);
@@ -839,7 +839,7 @@ static uint8_t s_cell[MAX_PX];
 
 void muse_pixel_set_size(int size)
 {
-    size = size > MAX_PX ? MAX_PX : size;
+    size = size > MAX_PX ? MAX_PX : size < 1 ? 1 : size;
     for (int i = 0; i < size; i++) {
         int cell = i * W / size;
         bool last = size >= 3 * W && (i + 1) * W / size > cell;

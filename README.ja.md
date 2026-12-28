@@ -89,7 +89,7 @@ https://github.com/user-attachments/assets/2b0448a3-6dd3-4478-82d0-0e627804ad2d
 
 | キー | 短く押す | 長押し |
 |---|---|---|
-| F17 | 画面を消す／点ける | 話しかける（本体の話すボタンと同じ） |
+| F17 | 画面を消す／点ける | 0.5 秒くらい: 通話をかける／切る。もっと長く（1 秒くらい〜）: 押している間ボイスメモ |
 | F18 | 返事を止める | 最後の返事をもう一度再生 |
 | F19 | 音量 +10 | 押している間、音量 -10 ずつ（10 まで） |
 
@@ -148,8 +148,8 @@ OKAERI にはオリジナルのキャラクターがいます。首輪におう�
 
 1. M5Burner で OKAERI を探してダウンロードし、CoreS3 SE に書き込みます。**本体の設定（Wi-Fi やペアリング）は消えます**。ファイルがフラッシュの先頭からまるごと上書きするためです。
 2. [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) で、自分の SDK トークンを取得します（[規約](https://gadgets.muse.ai/sdk-terms)も読んでください）。
-3. シリアルターミナルで本体の USB シリアルを 115200 baud で開き、`>sdk_token=mgst_...` を一度だけ送ります。`@sdk_token ok` と返事が来て再起動します。
-4. Muse アプリで Developer mode をオンにしてから、Settings > Devices でガジェットを追加します。
+3. シリアルターミナルで本体の USB シリアルを 115200 baud で開き、`>sdk_token=mgst_...` を一度だけ送ります。行末の改行は LF か CR+LF にしてください（CR だけでは受け付けません）。`@sdk_token ok` と返事が来て再起動します。
+4. Muse アプリで Developer mode をオンにしてから、Settings > Devices でガジェット（`MuseGadget-XXXXXX`）を追加します。あとは本体の画面の案内に従ってください。
 
 **公式のファームに戻すには**、M5Burner で M5Stack の「Muse-Gadget For CoreS3」を書き込んでください。
 

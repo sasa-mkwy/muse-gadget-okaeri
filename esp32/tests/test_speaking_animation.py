@@ -115,7 +115,36 @@ int main(void) {
     return 0;
 }
 '''
-        self.compile_run(source, renderer=True)
+        for renderer in ('avatar/muse_pixel.c', 'avatar/okaeri/muse_pixel.c'):   # local: OKAERI's too
+            with self.subTest(renderer):
+                self.compile_run(source, renderer=renderer)
+
+    def test_okaeris_dog_in_every_mode_after_its_clock_starts_over(self):
+        """Local: muse_ui.c starts the dog's clock over every hour."""
+        self.compile_run(r'''
+#include <assert.h>
+#include <string.h>
+#include "muse_pixel.h"
+static uint16_t a[160*160], b[160*160];
+int main(void) {
+    muse_pixel_set_size(0);
+    muse_pixel_set_size(160);
+    for (int mode=0; mode<MUSE_MODE_COUNT; mode++) for (int v=0; v<4; v++) {
+        int changes=0;
+        for (int i=0; i<500; i++) {
+            int ms=(3590000+i*40)%3600000;
+            muse_pose_t p={.t=ms/1000.0f,.mode_t=(v==3?115:0)+i*.04f,.mode=(muse_mode_t)mode,
+                          .level=(i%20)/19.0f,.happy=v==1,.working=v==2};
+            muse_pixel_render(&p);
+            muse_pixel_scale(a,160,0,159,0,159);
+            if (i>260 && memcmp(a,b,sizeof(a))) changes++;   /* still moving after the wrap */
+            memcpy(b,a,sizeof(a));
+        }
+        assert(mode==MUSE_MODE_OFF || changes>3);
+    }
+    return 0;
+}
+''', renderer='avatar/okaeri/muse_pixel.c')
 
     def test_avatar_prompt_allows_the_default_avatars_includes(self):
         """avatar.py sends the default renderer as the file to start from."""
@@ -125,14 +154,14 @@ int main(void) {
         used = set(re.findall(r'^#include\s+(<[^>]+>|"[^"]+")', (ROOT / 'avatar/muse_pixel.c').read_text(), re.M))
         self.assertLessEqual(used, allowed)
 
-    def compile_run(self, source, renderer=False):
+    def compile_run(self, source, renderer=None):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)
             (p/'test.c').write_text(source)
             cmd=shlex.split(os.environ.get('CC','cc'))+['-O1','-g','-Wall','-Wextra','-Werror',
                  '-fsanitize=address,undefined','-fno-sanitize-recover=all',
                  '-I',str(ROOT/'components/muse'),str(p/'test.c')]
-            if renderer: cmd.append(str(ROOT/'avatar/muse_pixel.c'))
+            if renderer: cmd.append(str(ROOT/renderer))
             subprocess.run(cmd+['-lm','-o',str(p/'test')],check=True,capture_output=True,text=True)
             result=subprocess.run([str(p/'test')],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)

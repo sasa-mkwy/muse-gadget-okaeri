@@ -92,7 +92,7 @@ https://github.com/user-attachments/assets/5f7716c6-fa13-41d1-8219-3440c059f591
 
 | Key | Tap | Hold |
 |---|---|---|
-| F17 | Screen off / on | Talk (as the board's talk button) |
+| F17 | Screen off / on | About half a second: call Muse, or hang up. Longer (about 1 s): a voice note while held |
 | F18 | Stop the reply | Play the last reply again |
 | F19 | Volume +10 | Volume -10 repeatedly while held (down to 10) |
 
@@ -151,8 +151,8 @@ After 2 minutes with nothing happening it dozes off (if the screen stays on).
 
 1. In M5Burner, find OKAERI, download it and burn it to the CoreS3 SE. **This erases the board's settings** (Wi-Fi, pairing), as the file covers the whole start of the flash.
 2. Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) (read the [terms](https://gadgets.muse.ai/sdk-terms)).
-3. Open the board's USB serial port at 115200 baud in any serial terminal and send `>sdk_token=mgst_...` once. It answers `@sdk_token ok` and restarts.
-4. In the Muse app, turn on Developer mode, then add the gadget in Settings > Devices.
+3. Open the board's USB serial port at 115200 baud in any serial terminal and send `>sdk_token=mgst_...` once, ending the line with LF or CR+LF (CR alone isn't accepted). It answers `@sdk_token ok` and restarts.
+4. In the Muse app, turn on Developer mode, then add the gadget (`MuseGadget-XXXXXX`) in Settings > Devices, and follow what the board's screen says.
 
 **To go back** to the official firmware, burn M5Stack's "Muse-Gadget For CoreS3" from M5Burner.
 

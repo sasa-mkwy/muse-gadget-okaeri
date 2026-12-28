@@ -198,9 +198,9 @@ static void run_command(char *cmd)
         res = "error: unknown command or bad value";
     }
 
-    /* Never echo secrets back (nor the chat id, kept out of logs). */
+    /* Never echo secrets back (nor the chat id, the home network or a name: kept out of logs). */
     bool secret = !strcmp(cmd, "wifi.pass") || !strncmp(cmd, "hatch.token", 11) || !strcmp(cmd, "chat.thread")
-                  || !strcmp(cmd, "call.thread");
+                  || !strcmp(cmd, "call.thread") || !strcmp(cmd, "presence.home") || !strcmp(cmd, "presence.name");
     snprintf(s_last, sizeof(s_last), "%s: %s", cmd, res);
     ESP_LOGI(TAG, "cmd %s%s%s -> %s", cmd, secret ? "" : "=", secret ? "" : v, res);
     muse_state_poke();

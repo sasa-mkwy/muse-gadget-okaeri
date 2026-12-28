@@ -125,11 +125,11 @@ float muse_audio_dbfs(const int16_t *p,size_t n) { (void)n; return (float)p[0]/1
 float muse_audio_level(const int16_t *p,size_t n) { assert(n); return (float)p[0]/1000; }
 
 /* Legacy path is a tripwire, not another implementation of the note engine. */
-void muse_hatch_turn_begin(void) { ++notes; if(scenario>=20) longjmp(finish,2); assert(!"PTT opened a note"); }
+void muse_hatch_turn_begin(void) { ++notes; if(scenario>=50) return; if(scenario>=20) longjmp(finish,2); assert(!"PTT opened a note"); }
 void muse_hatch_turn_audio(const int16_t *p,size_t n) { (void)p;(void)n; }
 size_t muse_hatch_turn_audio_wait(const int16_t *p,size_t n,int ms) { (void)p;(void)ms;return n; }
-void muse_hatch_turn_end(void) {}
-void muse_hatch_turn_cancel(void) {}
+void muse_hatch_turn_end(void) { if(scenario>=50) longjmp(finish,3); }
+void muse_hatch_turn_cancel(void) { if(scenario>=50) longjmp(finish,4); }
 /* Local: the "welcome back" greeting (muse_presence.h) never comes here. */
 bool muse_presence_take_greeting(char *p,size_t n) { (void)p;(void)n; return false; }
 void muse_presence_greeting_done(bool v) { (void)v; assert(!"no greeting was taken"); }
@@ -152,7 +152,7 @@ bool muse_hatch_turn_audible(void) { return false; }
 
 #if CONFIG_MUSE_REALTIME_VOICE
 static int pending_at_ready = -1;
-bool muse_voice_call_ready(void) { pending_at_ready = (atomic_load(&s_call_pending)!=0); return ready; }
+bool muse_voice_call_ready(void) { pending_at_ready = (atomic_load(&s_call_pending)!=0); return ready && scenario!=52; }
 void muse_voice_call_start(void) { ++starts; held=false; }
 void muse_voice_call_start_ptt(void) {
     ++starts; held=true;
@@ -252,6 +252,7 @@ esp_err_t muse_audio_read(int16_t *p,size_t n) {
     if(scenario>=30 && scenario<=32 && frame==2) {
         overflow_input(scenario==30?MUSE_PTT_UP:scenario==31?MUSE_PTT_END_CALL:MUSE_PTT_DOWN);
     }
+    if (scenario>=50 && frame==(scenario==51?5:scenario==53?70:19)) push(MUSE_PTT_UP);
     if (terminate_task && frame>20) longjmp(finish,1);
     if (scenario==1) {
         if(frame==3 || frame==10) push(MUSE_PTT_UP);
@@ -305,6 +306,18 @@ int main(int argc,char **argv) {
         return 0;
     }
 #if CONFIG_MUSE_REALTIME_VOICE
+    if(scenario>=50) {
+        /* Local: tap to call, hold for a voice note. 50, 53: a hold just over a
+         * tap's length and a long one are both notes, never calls. 51: a tap that
+         * can't call says why. 52: a hold is a note even when calls can't be made. */
+        ready=scenario!=51; terminate_task=scenario==51;
+        push(MUSE_PTT_DOWN);
+        int outcome=setjmp(finish);
+        if(!outcome) voice_task(NULL);
+        if(scenario==51) assert(outcome==1 && !notes && !starts && !strcmp(caption,"NO WI-FI"));
+        else assert(outcome==3 && notes==1 && !starts);
+        return 0;
+    }
     if(scenario==41) {
         run_call(true,0);
         assert(tail_reads==150 && ended_event && !ends && !held && !muse_voice_in_call());

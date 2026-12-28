@@ -41,4 +41,5 @@ the changes are marked with `Local:` / `local` comments.
 | `esp32/components/muse/muse_settings_ui.c` | Auto-sleep and Voice from VM switches; this mod's version |
 | `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont (and accented letters) behind it |
 | `esp32/devices/sdkconfig.muse-m5stack-cores3` | Japanese captions, spoken replies, BLE observer / central for presence and the keypad, live calls, no OTA, OKAERI's avatar |
-| `esp32/tests/*` (other files listed by `git diff 463bd2a --stat`) | Test fakes and expectations updated for the above |
+| `esp32/components/muse/muse_ui.c` (avatar clock) | The dog gets a clock that starts over every hour, so it stays smooth after days of uptime |
+| `esp32/tests/*`, `esp32/simulator/tests/*` (other files listed by `git diff 463bd2a --stat`) | Test fakes and expectations updated for the above |

@@ -244,6 +244,7 @@ struct turn_t {
     uint32_t review;         /* this turn's identity for reply review (typed turns all have gen 0) */
 #endif
     bool text;               /* typed at the console: the reply goes there, unspoken */
+    bool spoken;             /* local: the VM's voice was on as the turn began (muse_settings_gadget_tts) */
     bool end_requested, end_sent, chat_posted, acked;
     int64_t dict_id, chat_id;
     int64_t start_us, end_sent_us, chat_us, last_event_us, last_content_us;
@@ -1080,6 +1081,7 @@ static bool turn_start(uint32_t gen, bool text)
     s_turn.text = text;
     s_turn.tts_msg = -1;
 #if CONFIG_MUSE_GADGET_TTS
+    s_turn.spoken = muse_settings_gadget_tts();   /* turning it on counts from the next turn */
     gt_turn_reset();
 #endif
     memset(s_marks, 0, sizeof(s_marks));
@@ -1595,7 +1597,7 @@ static void on_event(cJSON *line)
             mark(M_TEXT);
             append_text(m, text);
 #if CONFIG_MUSE_GADGET_TTS
-            if (muse_settings_gadget_tts()) {
+            if (s_turn.spoken) {
                 gt_append(i, text);
             }
 #endif
@@ -1618,7 +1620,7 @@ static void on_event(cJSON *line)
 #endif
         if (done || !cJSON_IsFalse(ready)) {
 #if CONFIG_MUSE_GADGET_TTS
-            if (!m.done && !s_turn.text && muse_settings_gadget_tts()) {
+            if (!m.done && !s_turn.text && s_turn.spoken) {
                 gt_final(i, cJSON_GetStringValue(cJSON_GetObjectItem(payload, "display_text")),
                          cJSON_GetStringValue(cJSON_GetObjectItem(payload, "content")));
             }
@@ -2122,7 +2124,9 @@ static void gt_to_silent(const char *why)
         return;
     }
     ESP_LOGW(TAG, "gadget tts: %s; showing the reply as text", why);
-    gt_queue_notice(i);
+    if (muse_settings_gadget_tts()) {   /* turned off while waiting: nothing to report */
+        gt_queue_notice(i);
+    }
     size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + i * TEXT_MAX) : m.len;
     m.pcm_start = s_turn.pcm_out;
     m.pcm_frames = (uint32_t)(shown * MIC_RATE / TEXT_CHARS_PER_S);
@@ -2131,7 +2135,7 @@ static void gt_to_silent(const char *why)
 
 static bool gt_begin(int i)
 {
-    if (!muse_settings_gadget_tts() || s_turn.text || i < 0 || i >= MAX_MSGS || !s_gt_nkeys[i] || !muse_settings_speaker_on() ||
+    if (!s_turn.spoken || !muse_settings_gadget_tts() || s_turn.text || i < 0 || i >= MAX_MSGS || !s_gt_nkeys[i] || !muse_settings_speaker_on() ||
         !gt_init() || !muse_link_req_ready()) {
         return false;
     }
@@ -2220,6 +2224,10 @@ static void gt_poll(void)
     }
     if (s_gt.msg != s_turn.tts_msg) {
         gt_cancel();
+        return;
+    }
+    if (!muse_settings_gadget_tts()) {
+        gt_to_silent("turned off");
         return;
     }
     int64_t t = now_us();

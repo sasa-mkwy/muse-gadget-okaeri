@@ -686,9 +686,11 @@ static bool short_press(size_t held)
  * record only if it's still held after a tap's length. False if it was let
  * go sooner: it only woke Muse.
  */
-static bool held_on_waking(void)
+static bool held_on_waking(bool woke)
 {
-    s_settle = 0;   /* nothing played: no tail of Muse's own to skip */
+    if (woke) {
+        s_settle = 0;   /* nothing played: no tail of Muse's own to skip */
+    }
     for (size_t n = 0; n < MIN_HELD_FRAMES; n += MUSE_AUDIO_CHUNK) {
         if (got_event(MUSE_PTT_UP)) {
             return false;
@@ -1485,7 +1487,7 @@ static void voice_task(void *arg)
             wake = ev.wake;
         }
         bool ptt = muse_voice_ptt_enabled();
-        if (wake && !(ptt ? ptt_held_on_waking() : held_on_waking())) {
+        if (wake && !(ptt ? ptt_held_on_waking() : held_on_waking(true))) {
             /* A tap: it only woke Muse. A press posted since keeps its own mark. */
             muse_input_clear_call_pending(s_press_mark);
             continue;
@@ -1509,6 +1511,7 @@ static void voice_task(void *arg)
             continue;
         }
 #endif
+        bool known_hold = wake;   /* held for a tap's length before recording: no tap any more */
 #if CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_BOARD_M5STACK_STOPWATCH
         /* Local: tell a tap from a hold by the press itself, before anything
          * records. record()'s held count adds the capture lag and the tail
@@ -1517,7 +1520,7 @@ static void voice_task(void *arg)
          * pre-roll meanwhile (as a waking press does), so a hold keeps its
          * first words. A press during a reply (pending_down) keeps its
          * barge-in path. */
-        if (!wake && !pending_down && !held_on_waking()) {
+        if (!wake && !pending_down && !held_on_waking(false)) {
             muse_input_clear_call_pending(s_press_mark);
             pre_reset();
             if (muse_voice_call_ready()) {
@@ -1525,10 +1528,12 @@ static void voice_task(void *arg)
                 run_call(false, 0);
                 pre_reset();
             } else {
-                too_short();
+                if (!muse_wifi_connected()) muse_wifi_apply();
+                go_idle(not_ready_reason());   /* holding longer wouldn't help */
             }
             continue;
         }
+        known_hold = !pending_down;
 #endif
         muse_input_clear_call_pending(s_press_mark);
         if (!can_record()) {
@@ -1539,7 +1544,7 @@ static void voice_task(void *arg)
         char why[96];
         bool ok = record(pending_down, &held, why, sizeof(why));
         pending_down = false;
-        if (short_press(held) && !wake) {
+        if (short_press(held) && !known_hold) {
             muse_hatch_turn_cancel();
             drop_rec();
             pre_reset();

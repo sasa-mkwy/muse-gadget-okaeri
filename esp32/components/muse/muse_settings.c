@@ -41,7 +41,6 @@ static struct {
     uint8_t brightness;
     uint16_t sleep_s;
     uint16_t sleep_on_s;    /* local: what turning auto-sleep back on restores */
-    bool gadget_tts;        /* local */
     uint8_t text_size;
     bool wifi_on;
     bool ble_on;
@@ -57,7 +56,7 @@ static struct {
     .mic_gain = 30,
     .brightness = 100,
     .sleep_s = 120,
-    .sleep_on_s = 30,
+    .sleep_on_s = 120,
     .text_size = MUSE_TEXT_MEDIUM,
     .wifi_on = true,
     .host = DEFAULT_HOST,
@@ -66,6 +65,7 @@ static struct {
 static SemaphoreHandle_t s_lock;
 /* StopWatch samples this at the next press, never during an active call. */
 static atomic_bool s_voice_notes;
+static atomic_bool s_gadget_tts;   /* local: read by the chat task */
 static nvs_handle_t s_nvs;
 static muse_setting_cb_t s_listener;
 
@@ -139,7 +139,7 @@ esp_err_t muse_settings_init(void)
     nvs_get_u16(s_nvs, "sleep_s", &s.sleep_s);
     nvs_get_u16(s_nvs, "sleep_on_s", &s.sleep_on_s);
     if (nvs_get_u8(s_nvs, "gadget_tts", &b) == ESP_OK) {
-        s.gadget_tts = b;
+        atomic_store(&s_gadget_tts, b != 0);
     }
     load_u8("text_size", &s.text_size);
     if (nvs_get_u8(s_nvs, "wifi_on", &b) == ESP_OK) {
@@ -158,6 +158,10 @@ esp_err_t muse_settings_init(void)
         s.call_thread[0] = '\0';
     }
 
+    s.sleep_s = clampi(s.sleep_s, 0, 3600);
+    if (!s.sleep_on_s || s.sleep_on_s > 3600) {
+        s.sleep_on_s = 120;
+    }
     s.volume = clampi(s.volume, 0, 100);
     s.mic_gain = clampi(s.mic_gain, 0, MUSE_MIC_GAIN_MAX);
     s.brightness = clampi(s.brightness, 10, 100);
@@ -275,11 +279,11 @@ void muse_settings_set_auto_sleep(bool on)
     }
 }
 
-bool muse_settings_gadget_tts(void) { return s.gadget_tts; }
+bool muse_settings_gadget_tts(void) { return atomic_load(&s_gadget_tts); }
 
 void muse_settings_set_gadget_tts(bool on)
 {
-    s.gadget_tts = on;
+    atomic_store(&s_gadget_tts, on);
     save_u8("gadget_tts", on);
 }
 

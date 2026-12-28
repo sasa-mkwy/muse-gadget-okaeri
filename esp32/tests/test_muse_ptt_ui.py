@@ -145,6 +145,12 @@ class StopWatchPTT(unittest.TestCase):
     def test_ui_labels_hints_and_modes(self):
         self.run_case('voice', 10)
 
+    def test_tap_to_call_boards_keep_holds_as_notes(self):
+        """Local: 0.3-0.5 s holds are notes too, with or without calls."""
+        for scenario in (50, 51, 52, 53):
+            with self.subTest(scenario):
+                self.run_case('voice', scenario, board=0)
+
     def test_poweroff_only_signals_until_voice_task_closes_tail_once(self):
         self.run_case('voice', 11)
 

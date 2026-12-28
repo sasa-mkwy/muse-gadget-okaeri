@@ -202,7 +202,11 @@ static void start_clock(void)
         return;
     }
     started = true;
-    setenv("TZ", s_tz[0] ? s_tz : CONFIG_MUSE_PRESENCE_TZ, 1);
+    char tz[sizeof(s_tz)];
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(tz, s_tz, sizeof(tz));
+    portEXIT_CRITICAL(&s_lock);
+    setenv("TZ", tz[0] ? tz : CONFIG_MUSE_PRESENCE_TZ, 1);
     tzset();
     esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     if (esp_netif_sntp_init(&c) != ESP_OK) {
@@ -391,6 +395,9 @@ const char *muse_presence_command(const char *sub, const char *v)
         bool tz = sub[1] == 't';
         if (strlen(v) >= (tz ? sizeof(s_tz) : sizeof(s_name))) {
             return "error: too long";
+        }
+        if (tz && strchr(v, '/')) {   /* newlib would take "Asia/Tokyo" as UTC, silently */
+            return "error: use a POSIX TZ string, e.g. JST-9";
         }
         portENTER_CRITICAL(&s_lock);
         strlcpy(tz ? s_tz : s_name, v, tz ? sizeof(s_tz) : sizeof(s_name));
