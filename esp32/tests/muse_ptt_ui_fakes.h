@@ -87,4 +87,5 @@ esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t);
 esp_err_t nvs_set_u16(nvs_handle_t, const char *, uint16_t);
 esp_err_t nvs_set_str(nvs_handle_t, const char *, const char *);
 esp_err_t nvs_commit(nvs_handle_t);
+void esp_fill_random(void *buf, size_t len);
 esp_err_t nvs_erase_key(nvs_handle_t, const char *);

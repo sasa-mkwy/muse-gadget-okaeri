@@ -165,6 +165,13 @@ static void run_command(char *cmd)
         if (muse_settings_set_call_thread(v) != ESP_OK) {
             res = "error: not a chat id (UUID)";
         }
+    } else if (!strcmp(cmd, "chat.own")) {
+        /* Local: Settings > Separate chat. */
+        if (!strcmp(v, "1") || !strcmp(v, "0")) {
+            muse_settings_set_own_chat(v[0] == '1');
+        } else {
+            res = v[0] ? "error: chat.own=1 or chat.own=0" : muse_settings_own_chat() ? "on" : "off";
+        }
 #if CONFIG_MUSE_GADGET_TTS
     } else if (!strcmp(cmd, "spoken")) {
         /* Local: speak replies from the VM's MP3s (muse_settings_gadget_tts()). */

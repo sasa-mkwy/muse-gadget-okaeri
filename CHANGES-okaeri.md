@@ -21,6 +21,7 @@ the changes are marked with `Local:` / `local` comments.
 | `esp32/components/muse/fonts/muse_font_cjk_dotgothic_16.c` | DotGothic16 converted to a 16 px LVGL font |
 | `esp32/components/muse/fonts/OFL-DotGothic16.txt` | DotGothic16's license (SIL OFL 1.1) |
 | `esp32/tests/muse_presence_core_harness.c`, `test_muse_presence_core.py` | Host tests for the presence logic |
+| `esp32/tests/test_muse_own_voice.py`, `test_muse_own_chat.py` | Host tests for Muse's own voice and the separate chat |
 
 ## Modified (変更)
 
@@ -28,17 +29,17 @@ the changes are marked with `Local:` / `local` comments.
 |---|---|
 | `README.md` → `README.sdk.md` | Upstream README, moved unchanged |
 | `esp32/components/muse/CMakeLists.txt` | Builds the added sources, OKAERI's avatar and the DotGothic16 font |
-| `esp32/components/muse/Kconfig` | `MUSE_MOD_VERSION`, `MUSE_AVATAR_OKAERI`, `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME`, `MUSE_PRESENCE_TZ`; live calls move static buffers to PSRAM (upstream #498) |
-| `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h` | Spoken replies from MP3s prepared on the VM; spoken turns the gadget sends itself; whether a turn has speech yet; every turn goes to the set chat |
-| `esp32/components/muse/muse_chat_priv.h` | Voice notes from this gadget are named `m5stack_voice_note.wav` |
+| `esp32/components/muse/Kconfig` | `MUSE_MOD_VERSION`, `MUSE_AVATAR_OKAERI`, `MUSE_CJK_FONT_DOTGOTHIC`, `MUSE_OWN_VOICE`, `MUSE_GADGET_TTS`, `MUSE_GADGET_TTS_DIR`, `MUSE_GADGET_TTS_DEBUG`, `MUSE_PRESENCE_NAME`, `MUSE_PRESENCE_TZ`; live calls move static buffers to PSRAM (upstream #498) |
+| `esp32/components/muse/muse_chat_session.cpp`, `muse_chat.h` | Replies spoken in Muse's own voice, or from MP3s prepared on the VM; a set chat that doesn't exist yet is started by the first message; spoken turns the gadget sends itself; whether a turn has speech yet; every turn goes to the set chat |
+| `esp32/components/muse/muse_chat_priv.h` | Voice notes from this gadget are named `m5stack_voice_note.wav` and can ask for a voice reply |
 | `esp32/components/muse/muse_chat_link.c` | `muse_hatch_turn_audible()` for builds without the voice session |
 | `esp32/components/muse/muse_voice.c`, `.h` | Greeting turns; keypad stop / replay; keeping the last reply; telling a tap (call) from a hold (voice note) before recording |
 | `esp32/components/muse/muse_voice_call.cpp`, `.h`, `muse_voice_call_core.c`, `.h` | Calls can go to a chosen chat (`chat.thread`, set on the device); buffers in PSRAM (upstream #383); no device class in call admissions (upstream #580) |
 | `esp32/components/muse/muse_app.c` | Starting presence and the keypad |
-| `esp32/components/muse/muse_ble.c`, `.h` | Commands for presence, the keypad, `spoken` and `chat.thread` (over BLE, and over serial through the same handler) |
+| `esp32/components/muse/muse_ble.c`, `.h` | Commands for presence, the keypad, `spoken`, `chat.thread` and `chat.own` (over BLE, and over serial through the same handler) |
 | `esp32/components/muse/muse_input.c`, `.h` | Keypad screen sleep / wake; `gtts.*` debug commands (`MUSE_GADGET_TTS_DEBUG` only) |
-| `esp32/components/muse/muse_settings.c`, `.h` | `chat.thread`, spoken replies and auto-sleep settings, kept in NVS |
-| `esp32/components/muse/muse_settings_ui.c` | Auto-sleep and Voice from VM switches; this mod's version |
+| `esp32/components/muse/muse_settings.c`, `.h` | `chat.thread`, separate chat, spoken replies and auto-sleep settings, kept in NVS |
+| `esp32/components/muse/muse_settings_ui.c` | Auto-sleep, Separate chat and Voice from VM switches; this mod's version |
 | `esp32/components/muse/muse_ui.c` | DotGothic16 captions with Unifont (and accented letters) behind it |
 | `esp32/devices/sdkconfig.muse-m5stack-cores3` | Japanese captions, spoken replies, BLE observer / central for presence and the keypad, live calls, no OTA, OKAERI's avatar |
 | `esp32/components/muse/muse_ui.c` (avatar clock) | The dog gets a clock that starts over every hour, so it stays smooth after days of uptime |

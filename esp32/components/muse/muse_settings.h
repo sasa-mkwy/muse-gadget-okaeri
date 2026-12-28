@@ -103,3 +103,7 @@ esp_err_t muse_settings_set_hatch_token(const char *token, bool append);
 bool muse_settings_thread_id_valid(const char *id);
 void muse_settings_call_thread(char out[MUSE_THREAD_MAX + 1]);
 esp_err_t muse_settings_set_call_thread(const char *id);
+/* Local: a chat of the gadget's own. On: back to the chat set before, or a new
+ * id, whose chat Muse creates at the first message. Off: the main chat. */
+bool muse_settings_own_chat(void);
+void muse_settings_set_own_chat(bool on);

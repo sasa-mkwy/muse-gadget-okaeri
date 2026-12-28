@@ -27,10 +27,16 @@ A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).
 
 ## What it adds (differences from the upstream SDK)
 
-### 1. Spoken replies (needs a helper on the VM)
+### 1. Spoken replies
 
-Muse's replies are played from MP3s prepared on the VM (`CONFIG_MUSE_GADGET_TTS`, built in on the CoreS3).
-**It's off until you turn it on**: Settings > Sound > Voice from VM, or `>spoken=1` (`>spoken=0` turns it off). While off, replies are captions only.
+Replies to voice notes, and the greeting below, are spoken in **Muse's own voice**, with nothing to prepare (`CONFIG_MUSE_OWN_VOICE`).
+If Muse gives no speech, or the speaker is off, replies are shown as captions.
+
+#### A voice of your own (optional, needs a helper on the VM)
+
+Replies can be played from MP3s prepared on the VM instead (`CONFIG_MUSE_GADGET_TTS`, built in on the CoreS3).
+**It's off until you turn it on**: Settings > Sound > Voice from VM, or `>spoken=1` (`>spoken=0` turns it off).
+While on, the board looks for your MP3s first, and uses Muse's own voice when there are none.
 **No audio is included.** Prepare the MP3s on the VM in the shape the recipe below describes, then turn it on.
 If you used an earlier build of this mod, turn it on once after updating.
 
@@ -47,8 +53,8 @@ The folder is `workspace/gadget-tts/`, relative to the VM user's home (change it
   CRLF becomes LF, and surrounding whitespace (ASCII whitespace and the ideographic space U+3000) is trimmed.
 - Write every file under a temporary name, then rename it into place, so a half-written file is never read.
 - Any MP3 sample rate works (the board resamples). Up to 48 parts.
-- When a reply to a spoken turn arrives, the board waits up to 3 minutes for the manifest.
-  Without one it shows the reply as captions and tells Muse 「【M5Stack】声が届きませんでした：…」 ("no voice reached the gadget: <reply start>").
+- When a reply to a spoken turn arrives, the board waits up to 30 seconds for the manifest, then speaks in Muse's own voice.
+  If that fails too, it shows the reply as captions and tells Muse 「【M5Stack】声が届きませんでした：…」 ("no voice reached the gadget: <reply start>").
 - The board reads the files with Home Link's `GET /fs/raw/<path>`. Gadget credentials can't write to the VM, so the producer is a program on the VM.
 - Any TTS engine will do. The author uses Irodori-TTS.
 - Voice notes from this firmware are named `m5stack_voice_note.wav` (upstream: `voice_note.wav`), so the VM can tell them from the phone's.
@@ -57,7 +63,7 @@ The folder is `workspace/gadget-tts/`, relative to the VM user's home (change it
 ### 2. "Okaeri" (presence)
 
 While the gadget is on the home Wi-Fi, it listens to the BLE signal strength of nearby Android phones (Google's service data `0xFCF1`).
-When you come back to the room after being away for 2 hours or more, it sends Muse a short note and plays Muse's reply.
+When you come back to the room after being away for 2 hours or more, it sends Muse a short note and speaks Muse's reply.
 
 - No device IDs or addresses are kept (the addresses change about every minute and identify nobody).
 - At most 3 greetings in any 24 hours, and none between 2:00 and 7:00.
@@ -120,7 +126,9 @@ Live calls (the upstream SDK's experimental `CONFIG_MUSE_REALTIME_VOICE`) are **
 - Whether calls work depends on your account and country. They have worked in Japan since December 2026.
 
 Everything you say to the gadget (voice notes, typed text, calls) can go to a chat of its own instead of the account's main chat.
-`>chat.thread=<chat UUID>` stores it in the board's NVS; empty goes back to the main chat.
+Turn on **Separate chat** in Settings: the gadget starts a new chat the next time you talk to it. Turn it off to go back to the main chat; turning it on again returns to the same chat (`>chat.own=1` / `>chat.own=0` do the same).
+To use a chat you already have, send `>chat.thread=<chat UUID>` over serial, which stores it in the board's NVS; empty goes back to the main chat.
+If the chat is deleted, the next message starts it again.
 (`call.thread`, the name in earlier builds, still works.) The UUID is never in the firmware.
 
 The keypad during calls:
@@ -152,7 +160,7 @@ After 2 minutes with nothing happening it dozes off (if the screen stays on).
 1. In M5Burner, find OKAERI, download it and burn it to the CoreS3 SE. **This erases the board's settings** (Wi-Fi, pairing), as the file covers the whole start of the flash.
 2. Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) (read the [terms](https://gadgets.muse.ai/sdk-terms)).
 3. Open the board's USB serial port at 115200 baud in any serial terminal and send `>sdk_token=mgst_...` once, ending the line with LF or CR+LF (CR alone isn't accepted). It answers `@sdk_token ok` and restarts.
-4. In the Muse app, turn on Developer mode, then add the gadget (`MuseGadget-XXXXXX`) in Settings > Devices, and follow what the board's screen says.
+4. In the Muse app, turn on Developer mode, then add the gadget (`MuseGadget-XXXXXX`) in Settings > Devices. When the board says **Press button**, give its power button a short press within 60 seconds; then the app lets you go on.
 
 **To go back** to the official firmware, burn M5Stack's "Muse-Gadget For CoreS3" from M5Burner.
 

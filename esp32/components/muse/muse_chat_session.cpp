@@ -886,6 +886,36 @@ static bool open_subscription(void)
     return s_conn.sub_id != 0;
 }
 
+/* Local: Muse answers 404 for a chat it doesn't have: one this gadget has just
+ * made up an id for (Settings > Separate chat), or one deleted in the app. The
+ * first message to it creates it. So stay connected without a subscription, and
+ * subscribe once a message has gone through. */
+#define SUB_RETRY_US (400 * 1000LL)
+static int64_t s_sub_next_us;
+
+/* The subscription ended. False: the connection has to go. */
+static bool sub_ended(stream_t *s)
+{
+    if (s->status != 404 || !s_chat_thread[0]) {
+        ESP_LOGW(TAG, "subscription ended");
+        return false;
+    }
+    ESP_LOGI(TAG, "the set chat isn't there yet; a message will start it");
+    close_stream(s);
+    s_conn.sub_id = 0;
+    s_sub_next_us = now_us() + SUB_RETRY_US;
+    return true;
+}
+
+/* False: the connection failed. */
+static bool sub_poll(void)
+{
+    if (s_conn.sub_id || s_turn.phase != P_WAIT_REPLY || !s_turn.acked || now_us() < s_sub_next_us) {
+        return true;
+    }
+    return open_subscription();
+}
+
 static bool connect_once(char *err, size_t err_cap, int *http_status)
 {
     *http_status = 0;
@@ -3174,8 +3204,7 @@ static bool stream_end(stream_t *s, bool ok)
 {
     switch (s->kind) {
     case K_SUB:
-        ESP_LOGW(TAG, "subscription ended");
-        return false;
+        return sub_ended(s);
     case K_DICT:
         close_stream(s);
         on_dictation_end(ok);
@@ -3457,6 +3486,10 @@ static void hatch_task(void *arg)
         }
         if (!poll_socket()) {
             drop_connection("receive failed");
+            continue;
+        }
+        if (!sub_poll()) {
+            drop_connection("subscribe failed");
             continue;
         }
         bool sent = true;

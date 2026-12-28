@@ -93,6 +93,7 @@ typedef struct {
 
 /* Home values. */
 static lv_obj_t *s_auto_sleep_sw;
+static lv_obj_t *s_own_chat_sw;   /* local */
 static lv_obj_t *s_home_wifi, *s_home_hatch, *s_home_ble, *s_home_sound, *s_home_sleep, *s_home_battery, *s_about;
 #if CONFIG_MUSE_VIDEO
 static lv_obj_t *s_home_camera;
@@ -1603,11 +1604,17 @@ static void on_auto_sleep_sw(lv_event_t *e)
     muse_settings_set_auto_sleep(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void on_own_chat_sw(lv_event_t *e)
+{
+    muse_settings_set_own_chat(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static void build_home(lv_obj_t *tile)
 {
     lv_obj_t *list;
     s_home = page(tile, "SETTINGS", false, &list);
     s_auto_sleep_sw = switch_row(list, "Auto-sleep", muse_settings_sleep_s() > 0, on_auto_sleep_sw);
+    s_own_chat_sw = switch_row(list, "Separate chat", muse_settings_own_chat(), on_own_chat_sw);
     row(list, LV_SYMBOL_WIFI, "Wi-Fi", &s_home_wifi, on_nav, (void *)&WIFI);
     row(list, LV_SYMBOL_HOME, "Muse", &s_home_hatch, on_nav, (void *)&HATCH);
     row(list, LV_SYMBOL_BLUETOOTH, "Bluetooth", &s_home_ble, on_nav, (void *)&BLE);
@@ -1655,6 +1662,7 @@ static void tick_home(void)
     }
     set_text(s_home_sleep, sleep_name(muse_settings_sleep_s()));
     lv_obj_set_state(s_auto_sleep_sw, LV_STATE_CHECKED, muse_settings_sleep_s() > 0);
+    lv_obj_set_state(s_own_chat_sw, LV_STATE_CHECKED, muse_settings_own_chat());   /* also set by >chat.thread= */
 
     muse_power_t p = muse_state_power();
     char buf[96];

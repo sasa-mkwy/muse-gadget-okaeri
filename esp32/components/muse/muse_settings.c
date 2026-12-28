@@ -17,9 +17,11 @@
 #include "muse_settings.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
@@ -388,6 +390,37 @@ esp_err_t muse_settings_set_call_thread(const char *id)
         notify(MUSE_SETTING_HATCH);   /* reconnect, so the subscription follows */
     }
     return ESP_OK;
+}
+
+bool muse_settings_own_chat(void)
+{
+    char id[MUSE_THREAD_MAX + 1];
+    muse_settings_call_thread(id);
+    return id[0] != '\0';
+}
+
+void muse_settings_set_own_chat(bool on)
+{
+    char id[MUSE_THREAD_MAX + 1];
+    muse_settings_call_thread(id);
+    if (on == (id[0] != '\0')) {
+        return;
+    }
+    if (on) {
+        load_str("own_chat", id, sizeof(id));
+        if (!id[0] || !muse_settings_thread_id_valid(id)) {
+            uint8_t r[16];
+            esp_fill_random(r, sizeof(r));
+            r[6] = (r[6] & 0x0f) | 0x40;   /* a version 4 UUID */
+            r[8] = (r[8] & 0x3f) | 0x80;
+            int n = 0;
+            for (int i = 0; i < 16; i++) {
+                n += snprintf(id + n, sizeof(id) - n, i == 4 || i == 6 || i == 8 || i == 10 ? "-%02x" : "%02x", r[i]);
+            }
+        }
+    }
+    save_str("own_chat", id);   /* turning it on again comes back to this chat */
+    muse_settings_set_call_thread(on ? id : "");
 }
 
 /* muse_voice_call.h: RAM only, so the session task (PSRAM stack) may call it. */

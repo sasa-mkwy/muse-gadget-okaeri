@@ -99,6 +99,8 @@ void muse_settings_set_brightness(int v) { (void)v; }
 void muse_settings_set_mic_gain(int v) { (void)v; }
 void muse_settings_set_sleep_s(int v) { (void)v; }
 void muse_settings_set_auto_sleep(bool v) { (void)v; }   /* local */
+bool muse_settings_own_chat(void) { return false; }
+void muse_settings_set_own_chat(bool v) { (void)v; }
 void muse_settings_set_ble_on(bool v) { (void)v; }
 void muse_settings_set_wifi_on(bool v) { (void)v; }
 size_t muse_sim_strlcpy(char *dst, const char *src, size_t cap)

@@ -42,6 +42,8 @@ void muse_settings_set_hatch_vm(const char *s) { (void)s; abort(); }
 void muse_settings_set_mic_gain(int v) { (void)v; abort(); }
 void muse_settings_set_sleep_s(int v) { (void)v; abort(); }
 void muse_settings_set_auto_sleep(bool v) { (void)v; abort(); }   /* local */
+bool muse_settings_own_chat(void) { abort(); }
+void muse_settings_set_own_chat(bool v) { (void)v; abort(); }
 void muse_settings_set_speaker_on(bool v) { (void)v; abort(); }
 void muse_settings_set_volume(int v) { (void)v; abort(); }
 void muse_settings_set_wifi_on(bool v) { (void)v; abort(); }
