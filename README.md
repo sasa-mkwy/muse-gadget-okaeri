@@ -2,6 +2,8 @@
 
 **English** | [日本語](README.ja.md)
 
+![OKAERI cover: a pixel-art dog](docs/media/cover.png)
+
 An **unofficial** mod of Meta's [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
 for the **M5Stack CoreS3 SE**: spoken replies, an "okaeri" (welcome back)
 greeting when you come back to your room, and a BLE keypad as extra buttons.
@@ -11,11 +13,11 @@ The upstream SDK's README is in [`README.sdk.md`](README.sdk.md).
 
 ## Demo
 
-"Okaeri" (about 17 s)
+Leaving voice notes and getting replies in speech and captions (in Japanese, about 1.5 min, with sound; click the image to open the video)
 
-https://github.com/user-attachments/assets/602e105e-eef1-41ef-b172-c38ae9b7e7ec
+<a href="docs/media/talk.mp4"><img src="docs/media/talk.jpg" width="300" alt="Video: leaving voice notes and getting spoken replies"></a>
 
-Click the image to open the video. The character on screen is the author's avatar; it isn't in this repository.
+The character on screen is the author's avatar; it isn't in this repository. Out of the box you get the dog in the picture above.
 A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).
 
 ## Target

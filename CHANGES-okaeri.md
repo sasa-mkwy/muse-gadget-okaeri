@@ -13,7 +13,7 @@ the changes are marked with `Local:` / `local` comments.
 |---|---|
 | `README.md`, `README.ja.md` | This mod's README, in English and Japanese (the upstream one moved to `README.sdk.md`) |
 | `CHANGES-okaeri.md` | This list |
-| `docs/media/okaeri.mp4`, `keypad.mp4` (+ `.jpg` thumbnails) | Demo videos for the README |
+| `docs/media/cover.png`, `talk.mp4`, `keypad.mp4` (+ `.jpg` thumbnails) | Cover and demo videos for the README |
 | `esp32/avatar/okaeri/muse_pixel.c` | OKAERI's own character, a dog (`MUSE_AVATAR_OKAERI`) |
 | `esp32/components/muse/muse_presence.c`, `.h` | "okaeri" (welcome back): BLE presence and the greeting |
 | `esp32/components/muse/muse_presence_core.c`, `.h` | Presence logic without ESP-IDF (host-tested) |

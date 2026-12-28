@@ -2,17 +2,19 @@
 
 [English](README.md) | **日本語**
 
+![OKAERI の表紙。ドット絵の犬](docs/media/cover.png)
+
 Meta の [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) を改造した、**非公式の自作ファーム**です（M5Stack CoreS3 SE 用）。Meta 公式のものではなく、Meta とは関係がありません。
 「おかえり」は、部屋に戻ってきたときに Muse が声をかけてくれる機能の名前から取りました。
 上流 SDK の README は [`README.sdk.md`](README.sdk.md) にあります。
 
 ## デモ
 
-「おかえり」（約17秒）
+ボイスメモで話しかけて、声と字幕で返事をもらうところ（約1分半、音が出ます。画像を押すと動画が開きます）
 
-https://github.com/user-attachments/assets/d291fdce-f3a8-43c5-8ea2-b1a01e37616d
+<a href="docs/media/talk.mp4"><img src="docs/media/talk.jpg" width="300" alt="ボイスメモで話しかけて、返事をもらう動画"></a>
 
-画像を押すと動画が開きます。表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。
+表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。最初の状態では、上の画像の犬が表示されます。
 キーパッドで操作する動画は、[3. BLE キーパッド](#3-ble-キーパッドオマケ) にあります。
 
 ## 対象
