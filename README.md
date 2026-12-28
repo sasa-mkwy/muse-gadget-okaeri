@@ -13,9 +13,9 @@ The upstream SDK's README is in [`README.sdk.md`](README.sdk.md).
 
 ## Demo
 
-Leaving voice notes and getting replies in speech and captions (in Japanese, about 1.5 min, with sound; click the image to open the video)
+Leaving voice notes and getting replies in speech and captions (in Japanese, about 1.5 min, with sound)
 
-<a href="docs/media/talk.mp4"><img src="docs/media/talk.jpg" width="300" alt="Video: leaving voice notes and getting spoken replies"></a>
+https://github.com/user-attachments/assets/c36842de-3989-4567-801e-72b4c6d8fc24
 
 The character on screen is the author's avatar; it isn't in this repository. Out of the box you get the dog in the picture above.
 A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).

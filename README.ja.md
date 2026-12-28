@@ -10,9 +10,9 @@ Meta の [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
 
 ## デモ
 
-ボイスメモで話しかけて、声と字幕で返事をもらうところ（約1分半、音が出ます。画像を押すと動画が開きます）
+ボイスメモで話しかけて、声と字幕で返事をもらうところ（約1分半、音が出ます）
 
-<a href="docs/media/talk.mp4"><img src="docs/media/talk.jpg" width="300" alt="ボイスメモで話しかけて、返事をもらう動画"></a>
+https://github.com/user-attachments/assets/c36842de-3989-4567-801e-72b4c6d8fc24
 
 表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。最初の状態では、上の画像の犬が表示されます。
 キーパッドで操作する動画は、[3. BLE キーパッド](#3-ble-キーパッドオマケ) にあります。
