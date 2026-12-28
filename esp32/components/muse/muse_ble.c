@@ -159,11 +159,21 @@ static void run_command(char *cmd)
         if (muse_settings_set_hatch_token(v, cmd[11] == '+') != ESP_OK) {
             res = "error: token too long";
         }
-    } else if (!strcmp(cmd, "call.thread")) {
-        /* Local: the chat calls go to (a UUID); bare "call.thread=" goes back to the main chat. */
+    } else if (!strcmp(cmd, "chat.thread") || !strcmp(cmd, "call.thread")) {
+        /* Local: the chat every gadget turn goes to (a UUID); a bare "chat.thread=" goes
+         * back to the main chat. "call.thread" is the older name of the same setting. */
         if (muse_settings_set_call_thread(v) != ESP_OK) {
             res = "error: not a chat id (UUID)";
         }
+#if CONFIG_MUSE_GADGET_TTS
+    } else if (!strcmp(cmd, "spoken")) {
+        /* Local: speak replies from the VM's MP3s (muse_settings_gadget_tts()). */
+        if (!strcmp(v, "1") || !strcmp(v, "0")) {
+            muse_settings_set_gadget_tts(v[0] == '1');
+        } else {
+            res = v[0] ? "error: spoken=1 or spoken=0" : muse_settings_gadget_tts() ? "on" : "off";
+        }
+#endif
     } else if (!strncmp(cmd, "presence", 8) && (!cmd[8] || cmd[8] == '.')) {
         /* Local: "welcome back" when the owner returns to the room (muse_presence.h). */
         res = muse_presence_command(cmd + 8, v);
@@ -189,7 +199,8 @@ static void run_command(char *cmd)
     }
 
     /* Never echo secrets back (nor the chat id, kept out of logs). */
-    bool secret = !strcmp(cmd, "wifi.pass") || !strncmp(cmd, "hatch.token", 11) || !strcmp(cmd, "call.thread");
+    bool secret = !strcmp(cmd, "wifi.pass") || !strncmp(cmd, "hatch.token", 11) || !strcmp(cmd, "chat.thread")
+                  || !strcmp(cmd, "call.thread");
     snprintf(s_last, sizeof(s_last), "%s: %s", cmd, res);
     ESP_LOGI(TAG, "cmd %s%s%s -> %s", cmd, secret ? "" : "=", secret ? "" : v, res);
     muse_state_poke();

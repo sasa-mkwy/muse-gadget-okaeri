@@ -1509,6 +1509,27 @@ static void voice_task(void *arg)
             continue;
         }
 #endif
+#if CONFIG_MUSE_REALTIME_VOICE && !CONFIG_MUSE_BOARD_M5STACK_STOPWATCH
+        /* Local: tell a tap from a hold by the press itself, before anything
+         * records. record()'s held count adds the capture lag and the tail
+         * after release, so a 0.2 s tap came out over the tap's length and
+         * went as a short voice note instead of a call. Listen into the
+         * pre-roll meanwhile (as a waking press does), so a hold keeps its
+         * first words. A press during a reply (pending_down) keeps its
+         * barge-in path. */
+        if (!wake && !pending_down && !held_on_waking()) {
+            muse_input_clear_call_pending(s_press_mark);
+            pre_reset();
+            if (muse_voice_call_ready()) {
+                ESP_LOGI(TAG, "tap: starting a call");
+                run_call(false, 0);
+                pre_reset();
+            } else {
+                too_short();
+            }
+            continue;
+        }
+#endif
         muse_input_clear_call_pending(s_press_mark);
         if (!can_record()) {
             pending_down = false;

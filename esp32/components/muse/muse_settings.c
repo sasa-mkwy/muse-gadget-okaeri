@@ -40,6 +40,8 @@ static struct {
     uint8_t mic_gain;
     uint8_t brightness;
     uint16_t sleep_s;
+    uint16_t sleep_on_s;    /* local: what turning auto-sleep back on restores */
+    bool gadget_tts;        /* local */
     uint8_t text_size;
     bool wifi_on;
     bool ble_on;
@@ -55,6 +57,7 @@ static struct {
     .mic_gain = 30,
     .brightness = 100,
     .sleep_s = 120,
+    .sleep_on_s = 30,
     .text_size = MUSE_TEXT_MEDIUM,
     .wifi_on = true,
     .host = DEFAULT_HOST,
@@ -134,6 +137,10 @@ esp_err_t muse_settings_init(void)
 #endif
     load_u8("bright", &s.brightness);
     nvs_get_u16(s_nvs, "sleep_s", &s.sleep_s);
+    nvs_get_u16(s_nvs, "sleep_on_s", &s.sleep_on_s);
+    if (nvs_get_u8(s_nvs, "gadget_tts", &b) == ESP_OK) {
+        s.gadget_tts = b;
+    }
     load_u8("text_size", &s.text_size);
     if (nvs_get_u8(s_nvs, "wifi_on", &b) == ESP_OK) {
         s.wifi_on = b;
@@ -250,10 +257,30 @@ void muse_settings_set_brightness(int pct)
 
 void muse_settings_set_sleep_s(int secs)
 {
+    int was = s.sleep_s;
     s.sleep_s = clampi(secs, 0, 3600);
+    if (!s.sleep_s && was) {
+        s.sleep_on_s = was;
+        nvs_set_u16(s_nvs, "sleep_on_s", s.sleep_on_s);
+    }
     nvs_set_u16(s_nvs, "sleep_s", s.sleep_s);
     nvs_commit(s_nvs);
     notify(MUSE_SETTING_SLEEP);
+}
+
+void muse_settings_set_auto_sleep(bool on)
+{
+    if (on != (s.sleep_s > 0)) {
+        muse_settings_set_sleep_s(on ? s.sleep_on_s : 0);
+    }
+}
+
+bool muse_settings_gadget_tts(void) { return s.gadget_tts; }
+
+void muse_settings_set_gadget_tts(bool on)
+{
+    s.gadget_tts = on;
+    save_u8("gadget_tts", on);
 }
 
 void muse_settings_set_text_size(int size)
@@ -341,7 +368,9 @@ esp_err_t muse_settings_set_call_thread(const char *id)
     if (!muse_settings_thread_id_valid(id)) {
         return ESP_ERR_INVALID_ARG;
     }
+    bool changed = false;
     LOCKED({
+        changed = strcmp(s.call_thread, id ? id : "") != 0;
         strlcpy(s.call_thread, id ? id : "", sizeof(s.call_thread));
         if (s.call_thread[0]) {
             save_str("call_thread", s.call_thread);
@@ -350,7 +379,10 @@ esp_err_t muse_settings_set_call_thread(const char *id)
             nvs_commit(s_nvs);
         }
     });
-    ESP_LOGI(TAG, "calls go to %s", id && id[0] ? "a set chat" : "the main chat");
+    ESP_LOGI(TAG, "gadget chats go to %s", id && id[0] ? "a set chat" : "the main chat");
+    if (changed) {
+        notify(MUSE_SETTING_HATCH);   /* reconnect, so the subscription follows */
+    }
     return ESP_OK;
 }
 

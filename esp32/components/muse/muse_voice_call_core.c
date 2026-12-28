@@ -1759,8 +1759,8 @@ bool muse_vc_admission(const char *call_id, const char *device_id, const char *t
         return false;
     }
     int n = snprintf(out, cap,
-                     "{\"type\":\"hatch.voice.call.start\",\"call_id\":\"%s\",\"call_media_type\":\"audio\","
-                     "\"device\":\"mcu-wearable\"%s%s%s%s%s%s,\"proactive_greeting_enabled\":%s}\n",
+                     "{\"type\":\"hatch.voice.call.start\",\"call_id\":\"%s\",\"call_media_type\":\"audio\""
+                     "%s%s%s%s%s%s,\"proactive_greeting_enabled\":%s}\n",
                      id, dev[0] ? ",\"device_id\":\"" : "", dev, dev[0] ? "\"" : "",
                      thread[0] ? ",\"thread_id\":\"" : "", thread, thread[0] ? "\"" : "", greeting ? "true" : "false");
     return n > 0 && (size_t)n < cap;

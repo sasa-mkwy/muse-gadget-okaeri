@@ -856,10 +856,24 @@ static bool resolve_vm(char *err, size_t err_cap)
     return false;
 }
 
+/* Local: the chat every gadget turn goes to (notes, typed and spoken text,
+ * calls): the "call.thread"/"chat.thread" setting, "" for the main chat.
+ * Read at connect; changing it reconnects (MUSE_SETTING_HATCH). */
+static char s_chat_thread[MUSE_THREAD_MAX + 1];
+
 static bool open_subscription(void)
 {
     s_last_seq = 0;
-    s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", "{}",
+    muse_settings_call_thread(s_chat_thread);
+    /* Subscribe to that chat only, so its replies come and other chats' don't. */
+    char body[sizeof("{\"session_id\":\"\"}") + MUSE_THREAD_MAX];
+    if (s_chat_thread[0]) {
+        snprintf(body, sizeof(body), "{\"session_id\":\"%s\"}", s_chat_thread);
+    } else {
+        strlcpy(body, "{}", sizeof(body));
+    }
+    ESP_LOGI(TAG, "chat: %s", s_chat_thread[0] ? "a set chat" : "the main chat");
+    s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", body,
                                 true);
     return s_conn.sub_id != 0;
 }
@@ -1186,8 +1200,16 @@ static bool open_note(void)
     if (!s_turn.chat_id) {
         return false;
     }
-    s_turn.body_sent = sizeof(MUSE_HATCH_NOTE_HEAD) - 1;
-    if (!send_body(s_turn.chat_id, reinterpret_cast<const uint8_t *>(MUSE_HATCH_NOTE_HEAD), sizeof(MUSE_HATCH_NOTE_HEAD) - 1, false)) {
+    /* Local: {"session_id":"<chat>", then NOTE_HEAD without its "{". */
+    char head[sizeof("{\"session_id\":\"\",") + MUSE_THREAD_MAX + sizeof(MUSE_HATCH_NOTE_HEAD)];
+    int n = s_chat_thread[0]
+        ? snprintf(head, sizeof(head), "{\"session_id\":\"%s\",%s", s_chat_thread, MUSE_HATCH_NOTE_HEAD + 1)
+        : snprintf(head, sizeof(head), "%s", MUSE_HATCH_NOTE_HEAD);
+    if (n <= 0 || (size_t)n >= sizeof(head)) {
+        return false;
+    }
+    s_turn.body_sent = (size_t)n;
+    if (!send_body(s_turn.chat_id, reinterpret_cast<const uint8_t *>(head), (size_t)n, false)) {
         return false;
     }
     muse_hatch_wav_header(s_turn.note, MIC_RATE);
@@ -1241,6 +1263,9 @@ static void send_chat(const char *text, const char *modality, bool spoken)
 {
     s_turn.chat_posted = true;
     cJSON *body = cJSON_CreateObject();
+    if (s_chat_thread[0]) {
+        cJSON_AddStringToObject(body, "session_id", s_chat_thread);   /* local: the gadget chat */
+    }
     cJSON_AddStringToObject(body, "message", text);
     cJSON_AddStringToObject(body, "output_modality", modality);
     if (spoken) {
@@ -1570,7 +1595,9 @@ static void on_event(cJSON *line)
             mark(M_TEXT);
             append_text(m, text);
 #if CONFIG_MUSE_GADGET_TTS
-            gt_append(i, text);
+            if (muse_settings_gadget_tts()) {
+                gt_append(i, text);
+            }
 #endif
             show_reply_start(m);   /* ignored once the speech starts */
         }
@@ -1591,7 +1618,7 @@ static void on_event(cJSON *line)
 #endif
         if (done || !cJSON_IsFalse(ready)) {
 #if CONFIG_MUSE_GADGET_TTS
-            if (!m.done && !s_turn.text) {
+            if (!m.done && !s_turn.text && muse_settings_gadget_tts()) {
                 gt_final(i, cJSON_GetStringValue(cJSON_GetObjectItem(payload, "display_text")),
                          cJSON_GetStringValue(cJSON_GetObjectItem(payload, "content")));
             }
@@ -2104,7 +2131,7 @@ static void gt_to_silent(const char *why)
 
 static bool gt_begin(int i)
 {
-    if (s_turn.text || i < 0 || i >= MAX_MSGS || !s_gt_nkeys[i] || !muse_settings_speaker_on() ||
+    if (!muse_settings_gadget_tts() || s_turn.text || i < 0 || i >= MAX_MSGS || !s_gt_nkeys[i] || !muse_settings_speaker_on() ||
         !gt_init() || !muse_link_req_ready()) {
         return false;
     }

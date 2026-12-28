@@ -9,6 +9,9 @@
  * Serial commands (">presence..."):
  *   presence=1 / presence=0   turn it on or off (kept across reboots)
  *   presence.home=<SSID>      the home Wi-Fi; bare "presence.home=" clears it
+ *   presence.name=<name>      who came back, in the note to Muse; bare: the build's
+ *   presence.tz=<POSIX TZ>    for the quiet hours, such as JST-9; bare: the build's;
+ *                             used from the next start
  *   presence.log=1 / 0        log every scan round (not kept)
  *   presence.greet            queue a greeting now, as if they just came back
  *   presence                  report */

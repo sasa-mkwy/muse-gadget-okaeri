@@ -450,7 +450,9 @@ menu "Muse"
         depends on MUSE_HATCH
         default n
         help
-            Local addition. Each finished reply is keyed by the first 16 hex
+            Local addition. Builds it in; it stays off until turned on in
+            Settings > Sound > Voice from VM, or with ">spoken=1".
+            Each finished reply is keyed by the first 16 hex
             digits of the SHA-256 of its text (CRLF to LF, surrounding
             whitespace trimmed). The board polls MUSE_GADGET_TTS_DIR/<key>.json
             on the VM through Home Link's GET /fs/raw, then reads the MP3
@@ -483,6 +485,7 @@ menu "Muse"
             Local addition (muse_presence.c). When the owner comes back to the
             room, the gadget tells Muse "【M5Stack】在室センサー：<name>が部屋に
             戻ってきました（約N時間ぶり）". Empty uses "持ち主" (the owner).
+            ">presence.name=" on the device overrides it.
 
     config MUSE_PRESENCE_TZ
         string "Time zone for the welcome-back quiet hours (local)"
@@ -491,10 +494,12 @@ menu "Muse"
             Local addition (muse_presence.c). A POSIX TZ string; no greeting
             is said from 2:00 to 7:00 in this zone. Until the clock is set
             from NTP, the quiet hours aren't checked.
+            ">presence.tz=" on the device overrides it.
 
     config MUSE_REALTIME_VOICE
         bool "Live voice calls with Muse (experimental)"
         depends on (MUSE_HATCH || HOMEHUB_VOICE) && SPIRAM
+        select MUSE_STATIC_BUFFERS_IN_PSRAM if MUSE_ENABLED && SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY
         default n
         help
             A tap on the talk button starts a live voice call with Muse over
@@ -507,6 +512,8 @@ menu "Muse"
             also ends when Muse ends it, when nothing has been said or
             played for the idle limit, or at the length limit. Muse's VM
             has to accept voice calls from this gadget's credentials.
+            On Muse UI boards, static avatar and audio buffers move to PSRAM
+            to leave internal DMA memory for the live audio path.
 
 if MUSE_REALTIME_VOICE
 

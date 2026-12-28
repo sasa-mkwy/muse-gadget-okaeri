@@ -210,6 +210,8 @@ class VoiceNoteHelpers(unittest.TestCase):
 HATCH_DRIVER = r'''
 static StreamBufferHandle_t s_in;
 static turn_t s_turn;
+#define MUSE_THREAD_MAX 36
+static char s_chat_thread[MUSE_THREAD_MAX + 1];   /* local: the set chat; "" = main */
 
 /* The mic backlog: `avail` bytes of `mic` have arrived; each receive is also
  * held to the next entry of `sched`, when there is one, to vary its size. */
@@ -269,6 +271,9 @@ int main(int argc, char **argv)
     s_turn.chunk = static_cast<uint8_t *>(malloc(DICT_CHUNK_BYTES + sizeof(MUSE_HATCH_NOTE_TAIL)));
     s_turn.note = static_cast<uint8_t *>(malloc(NOTE_PART_BYTES));
     s_turn.phase = P_LISTEN;
+    if (getenv("CHAT_THREAD")) {
+        snprintf(s_chat_thread, sizeof(s_chat_thread), "%s", getenv("CHAT_THREAD"));
+    }
     bool ok = open_note();
     while (ok && s_turn.phase == P_LISTEN && mic_avail < mic_len) {
         mic_avail = mic_len - mic_avail < step ? mic_len : mic_avail + step;
@@ -350,10 +355,10 @@ typedef struct fake_stream *StreamBufferHandle_t;
                 raise AssertionError(result.stdout + result.stderr)
         cls.binary = out / 'note'
 
-    def record(self, pcm, step, release=True, sched=()):
+    def record(self, pcm, step, release=True, sched=(), thread=''):
         ran = subprocess.run([str(self.binary), str(step), '1' if release else '0',
                               ','.join(map(str, sched)) or '-'],
-                             input=pcm, capture_output=True, env=ENV)
+                             input=pcm, capture_output=True, env={**ENV, 'CHAT_THREAD': thread})
         self.assertEqual(ran.returncode, 0, ran.stderr.decode(errors='replace'))
         self.assertEqual(ran.stderr, b'')
         return parse_run(ran.stdout)
@@ -379,6 +384,17 @@ typedef struct fake_stream *StreamBufferHandle_t;
             self.assertEqual((run['phase'], run['chat_posted']), ('idle', False), n)
         pcm = pcm_bytes(9600, 9600)   # exactly 0.3 s is kept
         self.assert_sent(self.record(pcm, 320), pcm)
+
+    def test_note_to_the_set_chat(self):
+        # Local: with a chat set, the note names it, the rest as it was.
+        thread = '11111111-2222-4333-8444-555555555555'
+        pcm = pcm_bytes(12000, 7)
+        run = self.record(pcm, 320, thread=thread)
+        self.assertEqual((run['ok'], run['failed'], run['phase']), (True, '-', 'wait_reply'))
+        self.assertEqual(run['body_sent'], len(run['body']))
+        request = json.loads(run['body'])
+        self.assertEqual(request.pop('session_id'), thread)
+        self.assertEqual(request, json.loads(self.record(pcm, 320)['body']))
 
     def test_note_ending_on_a_part_boundary(self):
         # The header shares the first part, so 6100 bytes of PCM fill it. Two

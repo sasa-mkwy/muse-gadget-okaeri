@@ -26,9 +26,10 @@ https://github.com/user-attachments/assets/d291fdce-f3a8-43c5-8ea2-b1a01e37616d
 
 ### 1. 返事を声で読み上げる（VM 側の準備が必要）
 
-Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GADGET_TTS`、CoreS3 の設定では有効）。
+Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GADGET_TTS`、CoreS3 のビルドに入っています）。
+**最初はオフです。** 設定画面の Sound > Voice from VM か、`>spoken=1` でオンにします（`>spoken=0` でオフ）。オフの間は字幕だけです。
 **音声ファイルは同梱していません。** VM 側で、次の「レシピ」の形に合わせて MP3 を用意してください。
-用意がないときは、これまでどおり字幕だけを表示します。
+用意ができたらオンにしてください。以前のこのファームから更新した場合も、一度オンにする必要があります。
 
 #### レシピ（VM 側で用意するもの）
 
@@ -57,9 +58,9 @@ Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GAD
 
 - 端末の ID やアドレスは保存しません（アドレスは 1 分ほどで変わる、誰とも結びつかないものです）。
 - 声をかけるのは直近 24 時間で 3 回まで、2 時から 7 時までは声をかけません。
-  - 時刻は `CONFIG_MUSE_PRESENCE_TZ`（既定は日本時間 `JST-9`）で数えます。NTP で時計が合うまでは、この時間帯の確認はしません。
+  - 時刻は `CONFIG_MUSE_PRESENCE_TZ`（既定は日本時間 `JST-9`）で数えます。`>presence.tz=`（`JST-9` のような POSIX の TZ 文字列）でも変えられます（再起動後に反映）。NTP で時計が合うまでは、この時間帯の確認はしません。
 - Muse に送る文面: 「【M5Stack】在室センサー：<名前>が部屋に戻ってきました（約N時間ぶり）」
-  - `<名前>` は `CONFIG_MUSE_PRESENCE_NAME`（`idf.py menuconfig` > Muse）で変えられます。空なら「持ち主」。
+  - `<名前>` は `>presence.name=` か、ビルド時の `CONFIG_MUSE_PRESENCE_NAME` で変えられます。空なら「持ち主」。
 - **電波の強さのしきい値は、作者の部屋に合わせた値です。**
   `esp32/components/muse/muse_presence_core.h` の `MUSE_PC_STRONG_DBM`（-72）と `MUSE_PC_NEAR_DBM`（-80）を、自分の部屋で測って調整してください。
   `>presence.log=1` で、毎回の強さがログに出ます。
@@ -68,11 +69,12 @@ Muse の返事を、VM 側で作った MP3 で再生します（`CONFIG_MUSE_GAD
 
 ```
 >presence.home=自分の家のWi-FiのSSID
+>presence.name=呼んでほしい名前
 >presence=1
 >presence
 ```
 
-- `presence.home` は本体の NVS に保存されます。ファームには入りません。
+- どれも本体の NVS に保存されます。ファームには入りません。
 - `>presence.greet` で、すぐに挨拶を試せます（`presence=1` で、家の Wi-Fi につながっているときだけ送られます）。
 - `presence=0` にすると、送る前の挨拶も取り消されます。
 
@@ -107,18 +109,29 @@ https://github.com/user-attachments/assets/2b0448a3-6dd3-4478-82d0-0e627804ad2d
 字幕の日本語を、Fontworks の [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) で表示します（`CONFIG_MUSE_CJK_FONT_DOTGOTHIC`）。
 DotGothic16 にない字は、上流 SDK の Unifont で表示します。
 
-### 5. 通話の宛先チャット
+### 5. リアルタイム通話と、ガジェット用のチャット
 
-リアルタイム通話（上流 SDK の試験機能 `CONFIG_MUSE_REALTIME_VOICE`。CoreS3 の設定では**オフ**）を有効にしたとき、指定したチャットにつなげられます。
-`>call.thread=<チャットのUUID>` で本体の NVS に保存します。空にすると、アカウントのメインのチャットになります。
-UUID はファームに入りません。
+リアルタイム通話（上流 SDK の試験機能 `CONFIG_MUSE_REALTIME_VOICE`）を**オン**にしています。
+
+- 話すボタンを短く押すと Muse と通話、もう一度押すと終了です。長押しは、これまでどおりボイスメモです。
+- 通話が使えるかどうかは、アカウントと国によります。日本では 2026 年 12 月から使えています。
+
+本体から話したこと（ボイスメモ、文字、通話）を、アカウントのメインのチャットではなく、決めたチャットにまとめられます。
+`>chat.thread=<チャットのUUID>` で本体の NVS に保存します。空にすると、メインのチャットに戻ります
+（以前の名前 `call.thread` でも設定できます）。UUID はファームに入りません。
 
 通話中のキーパッド:
 - F18 の短押しで、話している途中の返事を止められます。
 - F18 の長押し（もう一度再生）が通話中に効くのは、押している間だけ話す形の通話（上流では M5Stack StopWatch）だけです。
   CoreS3 の通話はハンズフリーなので、通話中は効きません。
 
-> **未確認**: 作者の住む日本では、まだ Muse の通話が使えません。そのため、この節の機能は、実際の通話では試せていません。
+### 6. 画面の自動オフの切り替え
+
+設定画面のいちばん上のスイッチで、画面をつけたままにするか、自動で消すかを選べます。
+
+### 7. 無線での自動更新はしない
+
+無線での更新を切っています（`CONFIG_HOMEHUB_OTA_ENABLED=n`）。公式のファームで上書きされないようにするためです。更新は USB で行ってください。
 
 ## アバター
 
@@ -135,7 +148,8 @@ tools/muse/board.sh build cores3
 tools/muse/board.sh flash cores3
 ```
 
-- SDK トークンは、各自で [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) から取得してください。このリポジトリには入っていません。
+- SDK トークンは、各自で [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) から取得し、[Gadget SDK の規約](https://gadgets.muse.ai/sdk-terms)も読んでください。このリポジトリにも、配布用の完成品ファームにも入っていません。
+- トークンを入れずに作ったファームには、USB シリアル（115200 baud）から `>sdk_token=mgst_...` を一度だけ送ります。`@sdk_token ok` と返事が来て再起動したら、Muse アプリの Settings > Devices（先に Developer mode をオン）から追加してください。
 - 書き込みで NVS（Wi-Fi やペアリングの情報）は消えません。`erase-flash` をすると消えます。
 
 ## 変更したファイル

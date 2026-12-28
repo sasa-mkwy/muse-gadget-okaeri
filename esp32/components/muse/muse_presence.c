@@ -46,8 +46,8 @@ static const char *TAG = "presence";
 #define GREET_RETRY_US  (60LL * 1000000)
 #define GREET_EXPIRE_US (15LL * 60 * 1000000)
 
-/* What Muse is told (UTF-8 source). %s: CONFIG_MUSE_PRESENCE_NAME, or
- * "持ち主" (the owner) when that's empty. */
+/* What Muse is told (UTF-8 source). %s: presence.name, CONFIG_MUSE_PRESENCE_NAME, or
+ * "持ち主" (the owner) when both are empty. */
 #define GREET_FMT "【M5Stack】在室センサー：%sが部屋に戻ってきました（約%d時間ぶり）"
 #define GREET_NAME_DEFAULT "持ち主"
 #ifndef CONFIG_MUSE_PRESENCE_TZ
@@ -61,6 +61,8 @@ static const char *TAG = "presence";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_on;
 static char s_home[MUSE_SSID_MAX + 1];
+static char s_name[61];           /* "" = CONFIG_MUSE_PRESENCE_NAME */
+static char s_tz[48];             /* "" = CONFIG_MUSE_PRESENCE_TZ */
 static volatile bool s_log;
 static volatile bool s_paused;   /* local experiment: the keypad wants the scanner */
 
@@ -165,8 +167,13 @@ static void queue_greeting(int64_t away_s)
 {
     int hours = (int)((away_s + 1800) / 3600);
     char text[sizeof(s_greet)];   /* formatted outside the critical section */
+    char name[sizeof(s_name)];
+    portENTER_CRITICAL(&s_lock);
+    memcpy(name, s_name, sizeof(name));
+    portEXIT_CRITICAL(&s_lock);
     snprintf(text, sizeof(text), GREET_FMT,
-             CONFIG_MUSE_PRESENCE_NAME[0] ? CONFIG_MUSE_PRESENCE_NAME : GREET_NAME_DEFAULT, hours < 1 ? 1 : hours);
+             name[0] ? name : CONFIG_MUSE_PRESENCE_NAME[0] ? CONFIG_MUSE_PRESENCE_NAME : GREET_NAME_DEFAULT,
+             hours < 1 ? 1 : hours);
     portENTER_CRITICAL(&s_lock);
     memcpy(s_greet, text, sizeof(s_greet));
     s_greet_ready = true;
@@ -178,7 +185,7 @@ static void queue_greeting(int64_t away_s)
     muse_state_nudge();   /* the voice task may be resting */
 }
 
-/* The local hour (CONFIG_MUSE_PRESENCE_TZ), or -1 while the clock isn't set. */
+/* The local hour (presence.tz), or -1 while the clock isn't set. */
 static int local_hour(void)
 {
     time_t t = time(NULL);
@@ -195,7 +202,7 @@ static void start_clock(void)
         return;
     }
     started = true;
-    setenv("TZ", CONFIG_MUSE_PRESENCE_TZ, 1);
+    setenv("TZ", s_tz[0] ? s_tz : CONFIG_MUSE_PRESENCE_TZ, 1);
     tzset();
     esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     if (esp_netif_sntp_init(&c) != ESP_OK) {
@@ -287,12 +294,16 @@ static void save(void)
         ESP_LOGW(TAG, "can't save settings");
         return;
     }
-    char home[sizeof(s_home)];
+    char home[sizeof(s_home)], name[sizeof(s_name)], tz[sizeof(s_tz)];
     portENTER_CRITICAL(&s_lock);
     memcpy(home, s_home, sizeof(home));   /* a command may be changing it */
+    memcpy(name, s_name, sizeof(name));
+    memcpy(tz, s_tz, sizeof(tz));
     portEXIT_CRITICAL(&s_lock);
     nvs_set_u8(h, "on", s_on);
     nvs_set_str(h, "home", home);
+    nvs_set_str(h, "name", name);
+    nvs_set_str(h, "tz", tz);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -317,6 +328,14 @@ void muse_presence_init(void)
         nvs_get_u8(h, "on", &on);
         if (nvs_get_str(h, "home", s_home, &len) != ESP_OK) {
             s_home[0] = '\0';
+        }
+        len = sizeof(s_name);
+        if (nvs_get_str(h, "name", s_name, &len) != ESP_OK) {
+            s_name[0] = '\0';
+        }
+        len = sizeof(s_tz);
+        if (nvs_get_str(h, "tz", s_tz, &len) != ESP_OK) {
+            s_tz[0] = '\0';
         }
         nvs_close(h);
         s_on = on;
@@ -367,6 +386,17 @@ const char *muse_presence_command(const char *sub, const char *v)
         portEXIT_CRITICAL(&s_lock);
         save();
         return "ok";
+    }
+    if (!strcmp(sub, ".name") || !strcmp(sub, ".tz")) {
+        bool tz = sub[1] == 't';
+        if (strlen(v) >= (tz ? sizeof(s_tz) : sizeof(s_name))) {
+            return "error: too long";
+        }
+        portENTER_CRITICAL(&s_lock);
+        strlcpy(tz ? s_tz : s_name, v, tz ? sizeof(s_tz) : sizeof(s_name));
+        portEXIT_CRITICAL(&s_lock);
+        save();
+        return tz ? "ok (after a restart)" : "ok";
     }
     if (!strcmp(sub, ".log")) {
         s_log = v[0] == '1';

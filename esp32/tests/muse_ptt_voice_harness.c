@@ -297,7 +297,11 @@ int main(int argc,char **argv) {
         int outcome=setjmp(finish);
         if (!outcome) voice_task(NULL);
         bool ptt=CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && CONFIG_MUSE_REALTIME_VOICE && !notes_mode;
-        assert(ptt ? (outcome==1 && starts==1 && notes==0 && allocations==0) : (outcome==2 && notes==1));
+        /* Local: on other boards with calls, a press let go within a tap's
+         * length is told apart before recording and starts a call. */
+        bool tapcall=!CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && CONFIG_MUSE_REALTIME_VOICE;
+        assert(ptt ? (outcome==1 && starts==1 && notes==0 && allocations==0)
+                   : tapcall ? (starts==1 && notes==0 && allocations==0) : (outcome==2 && notes==1));
         return 0;
     }
 #if CONFIG_MUSE_REALTIME_VOICE
@@ -354,7 +358,8 @@ int main(int argc,char **argv) {
         post(MUSE_PTT_DOWN,false);   /* marked: posted before the call shows */
         terminate_task=true;
         if(!setjmp(finish)) voice_task(NULL);
-        assert(!atomic_load(&s_call_pending) && starts==(ptt?1:0));
+        bool tapcall=!CONFIG_MUSE_BOARD_M5STACK_STOPWATCH && CONFIG_MUSE_REALTIME_VOICE;   /* local: the tap calls */
+        assert(!atomic_load(&s_call_pending) && starts==((ptt||tapcall)?1:0));
         return 0;
     }
     if (scenario==37) {

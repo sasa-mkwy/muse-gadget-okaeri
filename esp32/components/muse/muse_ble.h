@@ -31,8 +31,9 @@
  *                        saved networks), hatch.host, hatch.vm, hatch.token,
  *                        hatch.token+ (append chunk), hatch.test, volume,
  *                        mic_gain, brightness, sleep,
- *                        call.thread (local: the chat UUID calls go to;
- *                        bare clears it), presence... (local:
+ *                        chat.thread / call.thread (local: the chat UUID every gadget turn goes to;
+ *                        bare clears it), spoken (local: replies from the
+ *                        VM's MP3s, 1 or 0), presence... (local:
  *                        muse_presence.h), keys... (local: muse_hidkey.h)
  *   STATUS (read/notify) JSON snapshot; notifies a short result after each CMD
  *

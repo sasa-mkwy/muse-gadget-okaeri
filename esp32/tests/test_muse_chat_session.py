@@ -33,6 +33,7 @@ class ChatSession(unittest.TestCase):
         tts = source.index('static void start_tts(void)')
         start_tts = source[tts:source.index('\n}\n', tts) + 3]
         code = r'''
+#include <atomic>
 #include <cassert>
 #include <cstdarg>
 #include <cstdint>
@@ -52,6 +53,8 @@ class ChatSession(unittest.TestCase):
 #define ESP_LOGW(...) ((void)0)
 ''' + constants + types + r'''
 static turn_t s_turn;
+static std::atomic<bool> s_audible;
+static char s_chat_thread[37];   /* the set chat; "" = main */
 static char s_reply_shown[EV_TEXT];
 static int64_t s_last_seq, s_marks[4];
 static int captions, console_events;
@@ -341,6 +344,17 @@ static void chat_request(bool spoken) {
     assert(s_turn.phase == P_WAIT_REPLY && s_turn.text == !spoken);
     assert(!strcmp(chat_body, spoken ? "{\"message\":\"Hi\",\"output_modality\":\"text\",\"device\":\"mcu-wearable\"}"
                                      : "{\"message\":\"Hi\",\"output_modality\":\"text\"}"));
+    /* Local: with a set chat, both name it. */
+    turn_finish();
+    strlcpy(s_chat_thread, "0123", sizeof(s_chat_thread));
+    if (spoken) {
+        assert(turn_start(s_turn.gen + 1, false));
+        post_chat("Hi");
+    } else {
+        text_begin("Hi");
+    }
+    assert(!strncmp(chat_body, "{\"session_id\":\"0123\",\"message\":\"Hi\",", 36));
+    s_chat_thread[0] = '\0';
 }
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
 static char review[40000];

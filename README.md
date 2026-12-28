@@ -29,9 +29,10 @@ A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).
 
 ### 1. Spoken replies (needs a helper on the VM)
 
-Muse's replies are played from MP3s prepared on the VM (`CONFIG_MUSE_GADGET_TTS`, on in the CoreS3 config).
-**No audio is included.** Prepare the MP3s on the VM in the shape the recipe below describes.
-Without them, replies are shown as captions only, as before.
+Muse's replies are played from MP3s prepared on the VM (`CONFIG_MUSE_GADGET_TTS`, built in on the CoreS3).
+**It's off until you turn it on**: Settings > Sound > Voice from VM, or `>spoken=1` (`>spoken=0` turns it off). While off, replies are captions only.
+**No audio is included.** Prepare the MP3s on the VM in the shape the recipe below describes, then turn it on.
+If you used an earlier build of this mod, turn it on once after updating.
 
 #### Recipe (what the VM side provides)
 
@@ -60,9 +61,9 @@ When you come back to the room after being away for 2 hours or more, it sends Mu
 
 - No device IDs or addresses are kept (the addresses change about every minute and identify nobody).
 - At most 3 greetings in any 24 hours, and none between 2:00 and 7:00.
-  - The hours are counted in `CONFIG_MUSE_PRESENCE_TZ` (default: Japan time, `JST-9`). Until NTP sets the clock, they aren't checked.
+  - The hours are counted in `CONFIG_MUSE_PRESENCE_TZ` (default: Japan time, `JST-9`), or in the zone set with `>presence.tz=` (a POSIX TZ string such as `PST8PDT,M3.2.0,M11.1.0`, used after a restart). Until NTP sets the clock, they aren't checked.
 - The note sent to Muse (in Japanese): 「【M5Stack】在室センサー：<name>が部屋に戻ってきました（約N時間ぶり）」 ("presence sensor: <name> is back in the room, after about N hours").
-  - Set `<name>` with `CONFIG_MUSE_PRESENCE_NAME` (`idf.py menuconfig` > Muse). Empty means 「持ち主」 ("the owner").
+  - Set `<name>` with `>presence.name=`, or in the build with `CONFIG_MUSE_PRESENCE_NAME`. Empty means 「持ち主」 ("the owner").
 - **The signal thresholds are tuned for the author's room.**
   Measure your own room and adjust `MUSE_PC_STRONG_DBM` (-72) and `MUSE_PC_NEAR_DBM` (-80) in `esp32/components/muse/muse_presence_core.h`.
   `>presence.log=1` logs the strength of every round.
@@ -71,11 +72,12 @@ When you come back to the room after being away for 2 hours or more, it sends Mu
 
 ```
 >presence.home=YOUR_HOME_WIFI_SSID
+>presence.name=YOUR_NAME
 >presence=1
 >presence
 ```
 
-- `presence.home` is stored in the board's NVS, not in the firmware.
+- These are stored in the board's NVS, not in the firmware.
 - `>presence.greet` tries a greeting right away (sent only with `presence=1` and on the home Wi-Fi).
 - `presence=0` also cancels a greeting not yet sent.
 
@@ -110,18 +112,29 @@ https://github.com/user-attachments/assets/5f7716c6-fa13-41d1-8219-3440c059f591
 Japanese in captions is drawn with Fontworks' [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) (`CONFIG_MUSE_CJK_FONT_DOTGOTHIC`).
 Characters DotGothic16 lacks fall back to the upstream SDK's Unifont.
 
-### 5. Chat for calls
+### 5. Live calls, and one chat for the gadget
 
-With live calls enabled (the upstream SDK's experimental `CONFIG_MUSE_REALTIME_VOICE`, **off** in the CoreS3 config), calls can go to a chosen chat.
-`>call.thread=<chat UUID>` stores it in the board's NVS; empty goes back to the account's main chat.
-The UUID is never in the firmware.
+Live calls (the upstream SDK's experimental `CONFIG_MUSE_REALTIME_VOICE`) are **on**.
+
+- Tap the talk button to call Muse, and press again to hang up. Holding it still records a voice note.
+- Whether calls work depends on your account and country. They have worked in Japan since December 2026.
+
+Everything you say to the gadget (voice notes, typed text, calls) can go to a chat of its own instead of the account's main chat.
+`>chat.thread=<chat UUID>` stores it in the board's NVS; empty goes back to the main chat.
+(`call.thread`, the name in earlier builds, still works.) The UUID is never in the firmware.
 
 The keypad during calls:
 - An F18 tap stops a reply mid-way.
 - An F18 hold (play again) works during a call only in push-to-talk calls (the M5Stack StopWatch upstream).
   CoreS3 calls are hands-free, so it doesn't work during them.
 
-> **Untested**: Muse calls aren't available yet in Japan, where the author lives, so this section hasn't been tried in a real call.
+### 6. Auto-sleep switch
+
+A switch at the top of Settings keeps the screen on, or lets it turn off by itself again.
+
+### 7. No over-the-air updates
+
+Updates over the air are off (`CONFIG_HOMEHUB_OTA_ENABLED=n`), so an official image never replaces this mod. Update over USB.
 
 ## Avatar
 
@@ -138,7 +151,8 @@ tools/muse/board.sh build cores3
 tools/muse/board.sh flash cores3
 ```
 
-- Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens). None is in this repository.
+- Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens), and read the [Gadget SDK terms](https://gadgets.muse.ai/sdk-terms). None is in this repository or in the ready-made firmware.
+- A build without a token takes it over USB serial (115200 baud): send `>sdk_token=mgst_...` once. The board answers `@sdk_token ok` and restarts. Then add it in the Muse app: Settings > Devices (turn on Developer mode first).
 - Flashing keeps NVS (Wi-Fi and pairing). `erase-flash` clears it.
 
 ## Changed files

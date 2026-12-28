@@ -69,3 +69,9 @@ CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
 CONFIG_BT_NIMBLE_GATT_CLIENT=y
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
 CONFIG_BT_NIMBLE_MAX_BONDS=5
+# Local: live voice calls. Tap the talk button to call, press again to hang up;
+# holding still sends a voice note.
+CONFIG_MUSE_REALTIME_VOICE=y
+CONFIG_MUSE_REALTIME_VOICE_APP_ID="hatch-web"
+# Local: no over-the-air updates, so an official image never replaces this mod.
+CONFIG_HOMEHUB_OTA_ENABLED=n

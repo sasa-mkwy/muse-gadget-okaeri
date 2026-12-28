@@ -292,10 +292,10 @@ class VoiceCallCore(unittest.TestCase):
         self.assertTrue(record.endswith('\n') and record.count('\n') == 1)
         self.assertEqual(json.loads(record), {
             'type': 'hatch.voice.call.start', 'call_id': call_id, 'call_media_type': 'audio',
-            'device': 'mcu-wearable', 'device_id': 'homelink-00a1b2', 'proactive_greeting_enabled': True})
+            'device_id': 'homelink-00a1b2', 'proactive_greeting_enabled': True})
         self.assertEqual(json.loads(self.run_mode('admission', call_id, '', 0)), {
             'type': 'hatch.voice.call.start', 'call_id': call_id, 'call_media_type': 'audio',
-            'device': 'mcu-wearable', 'proactive_greeting_enabled': False})
+            'proactive_greeting_enabled': False})
         self.assertEqual(json.loads(self.run_mode('admission', 'a"b', 'x\\y', 0))['device_id'], 'x\\y')
 
     def test_admission_record_thread(self):
@@ -305,13 +305,13 @@ class VoiceCallCore(unittest.TestCase):
         thread = '11111111-2222-4333-8444-555555555555'
         self.assertEqual(json.loads(self.run_mode('admission', call_id, 'homelink-00a1b2', 0, thread)), {
             'type': 'hatch.voice.call.start', 'call_id': call_id, 'call_media_type': 'audio',
-            'device': 'mcu-wearable', 'device_id': 'homelink-00a1b2', 'thread_id': thread,
+            'device_id': 'homelink-00a1b2', 'thread_id': thread,
             'proactive_greeting_enabled': False})
         self.assertEqual(self.run_mode('admission', call_id, 'homelink-00a1b2', 1, ''),
                          self.run_mode('admission', call_id, 'homelink-00a1b2', 1))
         self.assertEqual(json.loads(self.run_mode('admission', call_id, '', 0, thread)), {
             'type': 'hatch.voice.call.start', 'call_id': call_id, 'call_media_type': 'audio',
-            'device': 'mcu-wearable', 'thread_id': thread, 'proactive_greeting_enabled': False})
+            'thread_id': thread, 'proactive_greeting_enabled': False})
 
     def test_end_call_body(self):
         wall = 1791527758123
@@ -538,8 +538,8 @@ class VoiceCallSession(unittest.TestCase):
         self.assertEqual(json.loads(offer), {'type': 'hatch.voice.capability.offer', 'end_call_stop': 1})
         record = json.loads(first)
         self.assertEqual(record['call_id'], call_id)
-        self.assertEqual((record['type'], record['device'], record['device_id']),
-                         ('hatch.voice.call.start', 'mcu-wearable', 'homelink-00a1b2'))
+        self.assertEqual((record['type'], record['device_id']), ('hatch.voice.call.start', 'homelink-00a1b2'))
+        self.assertNotIn('device', record)   # no device class in a call admission (#580)
         self.assertNotIn('thread_id', record)   # local: no chat set, the main chat
         appends = [o for o in ops if o['op'] == 'send' and o['body']]
         self.assertEqual(len(appends), 25)

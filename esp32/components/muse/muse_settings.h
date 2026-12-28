@@ -79,6 +79,11 @@ void muse_settings_set_speaker_on(bool on);
 void muse_settings_set_mic_gain(int db);
 void muse_settings_set_brightness(int pct);
 void muse_settings_set_sleep_s(int secs);
+/* Local: speak replies from MP3s the VM prepares (CONFIG_MUSE_GADGET_TTS). Off
+ * until turned on: without a producer on the VM each reply would wait for it. */
+bool muse_settings_gadget_tts(void);
+void muse_settings_set_gadget_tts(bool on);
+void muse_settings_set_auto_sleep(bool on);  /* off = never; on = the time before that */
 void muse_settings_set_text_size(int size);
 void muse_settings_set_wifi_on(bool on);
 void muse_settings_set_ble_on(bool on);
@@ -90,8 +95,9 @@ void muse_settings_set_hatch_vm(const char *vm);
 /* append=true adds to the stored token (for chunked BLE writes). */
 esp_err_t muse_settings_set_hatch_token(const char *token, bool append);
 
-/* Local: the chat (its UUID) voice calls go to; "" = the account's main chat.
- * Set on the device only ("call.thread=" over BLE or serial), never in source.
+/* Local: the chat (its UUID) every gadget turn goes to: voice notes, typed and
+ * spoken text, and voice calls; "" = the account's main chat. Set on the device only
+ * ("chat.thread=" or the older "call.thread=" over BLE or serial), never in source.
  * The setter takes "" or a UUID and refuses anything else (ESP_ERR_INVALID_ARG). */
 #define MUSE_THREAD_MAX 36
 bool muse_settings_thread_id_valid(const char *id);
