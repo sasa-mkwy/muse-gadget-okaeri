@@ -17,7 +17,7 @@ Leaving voice notes and getting replies in speech and captions (in Japanese, abo
 
 https://github.com/user-attachments/assets/c36842de-3989-4567-801e-72b4c6d8fc24
 
-The character on screen is the author's avatar; it isn't in this repository. Out of the box you get the dog in the picture above.
+The character on screen is the author's avatar; it isn't in this repository. Out of the box you get the dog in the picture above, and you can [swap it for your own Muse's avatar](#use-your-own-muses-avatar).
 A video of the keypad in use is in [3. BLE keypad](#3-ble-keypad-extra).
 
 ## Target
@@ -146,6 +146,11 @@ A switch at the top of Settings keeps the screen on, or lets it turn off by itse
 
 Updates over the air are off (`CONFIG_HOMEHUB_OTA_ENABLED=n`), so an official image never replaces this mod. Update over USB.
 
+### 8. Your own Muse's avatar on screen
+
+You start with the dog. Your Muse can draw itself to take the dog's place (a feature of the upstream SDK; it needs a build on your computer).
+See [Use your own Muse's avatar](#use-your-own-muses-avatar).
+
 ## Avatar
 
 OKAERI has a character of its own: a little dog with a house-shaped tag on its collar, waiting at home for you.
@@ -154,12 +159,43 @@ After 2 minutes with nothing happening it dozes off (if the screen stays on).
 
 - **The upstream SDK's default avatar**: build with `CONFIG_MUSE_AVATAR_OKAERI=n` in `esp32/devices/sdkconfig.muse-m5stack-cores3`
   (delete `esp32/build-muse-m5stack-cores3/sdkconfig` first if you have built before). That character is Meta's and isn't covered by the Apache License, so it isn't in the ready-made firmware.
-- **Your own avatar**: put it in `esp32/components/muse/avatar/` with the upstream SDK's steps
-  ([`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md), `tools/muse/avatar.py`). It's used before the dog.
+
+### Use your own Muse's avatar
+
+You don't swap an image file: Muse writes the code that draws the avatar (`muse_pixel.c`), and you flash a firmware built with it.
+So you need this repository's source and a build setup, even if you installed from M5Burner.
+
+What you need:
+
+- The source (`git clone https://github.com/sasa-mkwy/muse-gadget-okaeri.git`)
+- ESP-IDF, a C compiler, and Python 3 with `pyserial` and `pillow`
+- macOS or Linux (`avatar.py` doesn't run on Windows as is; with WSL, the board's USB has to be attached to WSL)
+
+Steps:
+
+1. Have the board on Wi-Fi and added in the Muse app.
+2. Connect it to your computer over USB, and close any other serial terminal.
+3. In a terminal with ESP-IDF set up, run:
+
+   ```
+   cd esp32
+   python3 tools/muse/avatar.py
+   ```
+
+   It asks your Muse for the avatar, checks what comes back, then builds and flashes the firmware. Wi-Fi and pairing are kept.
+4. To change something, say what:
+
+   ```
+   python3 tools/muse/avatar.py --edit "make the ears bigger and the eyes green"
+   ```
+
+- The avatar is saved as `esp32/components/muse/avatar/muse_pixel.c` and used before the dog. Git ignores it.
+- **To go back to the dog**: delete that file (or move it elsewhere to keep it), then [build and flash](#build-and-flash).
+- More detail, and how to do it by hand: [`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)
 
 ## Install from M5Burner
 
-1. In M5Burner, find OKAERI, download it and burn it to the CoreS3 SE. **This erases the board's settings** (Wi-Fi, pairing), as the file covers the whole start of the flash.
+1. Open [OKAERI on M5Burner](https://burner.m5stack.com/RDG5P6), or find OKAERI in the app, and burn it to the CoreS3 SE. **This erases the board's settings** (Wi-Fi, pairing), as the file covers the whole start of the flash.
 2. Get your own SDK token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) (read the [terms](https://gadgets.muse.ai/sdk-terms)).
 3. Open the board's USB serial port at 115200 baud in any serial terminal and send `>sdk_token=mgst_...` once, ending the line with LF or CR+LF (CR alone isn't accepted). It answers `@sdk_token ok` and restarts.
 4. In the Muse app, turn on Developer mode, then add the gadget (`MuseGadget-XXXXXX`) in Settings > Devices. When the board says **Press button**, give its power button a short press within 60 seconds; then the app lets you go on.

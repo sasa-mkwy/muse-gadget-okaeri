@@ -14,7 +14,7 @@ Meta の [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)
 
 https://github.com/user-attachments/assets/c36842de-3989-4567-801e-72b4c6d8fc24
 
-表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。最初の状態では、上の画像の犬が表示されます。
+表示されているキャラクターは作者のアバターで、このリポジトリには含まれていません。最初の状態では、上の画像の犬が表示されます。[自分の Muse の絵に替える](#自分の-muse-の絵に替える)こともできます。
 キーパッドで操作する動画は、[3. BLE キーパッド](#3-ble-キーパッドオマケ) にあります。
 
 ## 対象
@@ -143,6 +143,11 @@ DotGothic16 にない字は、上流 SDK の Unifont で表示します。
 
 無線での更新を切っています（`CONFIG_HOMEHUB_OTA_ENABLED=n`）。公式のファームで上書きされないようにするためです。更新は USB で行ってください。
 
+### 8. 画面のキャラクターを、自分の Muse の絵に替えられる
+
+最初は犬がいます。自分の Muse に絵を描いてもらって、入れ替えられます（上流 SDK の機能です。パソコンでのビルドが必要）。
+やり方は [自分の Muse の絵に替える](#自分の-muse-の絵に替える) にあります。
+
 ## アバター
 
 OKAERI にはオリジナルのキャラクターがいます。首輪におうちの形の札をつけて、家で帰りを待っている犬です。
@@ -151,12 +156,43 @@ OKAERI にはオリジナルのキャラクターがいます。首輪におう�
 
 - **上流 SDK の標準アバターに戻す**: `esp32/devices/sdkconfig.muse-m5stack-cores3` で `CONFIG_MUSE_AVATAR_OKAERI=n` にしてビルドします
   （前にビルドしたことがあれば、先に `esp32/build-muse-m5stack-cores3/sdkconfig` を消してください）。このキャラクターは Meta のもので、Apache License の対象外のため、配布用の完成品ファームには入れていません。
-- **自分のアバターにする**: 上流 SDK の手順（[`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)、`tools/muse/avatar.py`）で、
-  `esp32/components/muse/avatar/` に入れてください。犬より優先して使われます。
+
+### 自分の Muse の絵に替える
+
+画像ファイルを入れ替えるのではなく、Muse に絵を描くプログラム（`muse_pixel.c`）を書いてもらい、それを入れたファームを作って書き込みます。
+M5Burner で入れた場合も、このリポジトリのソースとビルド環境が必要です。
+
+用意するもの:
+
+- このリポジトリのソース（`git clone https://github.com/sasa-mkwy/muse-gadget-okaeri.git`）
+- ESP-IDF、C コンパイラ、Python 3 と `pyserial`・`pillow`
+- macOS か Linux（`avatar.py` は Windows ではそのまま動きません。WSL を使う場合は、本体の USB を WSL につなぐ必要があります）
+
+手順:
+
+1. 本体を Wi-Fi につなぎ、Muse アプリに追加しておきます。
+2. 本体を USB でパソコンにつなぎ、ほかのシリアルターミナルは閉じます。
+3. ESP-IDF を使える状態にしたターミナルで、次を実行します。
+
+   ```
+   cd esp32
+   python3 tools/muse/avatar.py
+   ```
+
+   Muse に絵を頼み、届いたものを確認してから、ビルドと書き込みまで行います。Wi-Fi やペアリングの設定は消えません。
+4. 直したいところがあれば、言葉で頼めます。
+
+   ```
+   python3 tools/muse/avatar.py --edit "耳を大きく、目を緑に"
+   ```
+
+- 絵は `esp32/components/muse/avatar/muse_pixel.c` に保存され、犬より優先して使われます。Git には入りません。
+- **犬に戻すには**: そのファイルを消して（取っておくなら別の場所に移して）、[ビルドと書き込み](#ビルドと書き込み)をします。
+- くわしい説明や、手作業でのやり方は [`esp32/tools/muse/AVATAR_RECIPE.md`](esp32/tools/muse/AVATAR_RECIPE.md)（英語）にあります。
 
 ## M5Burner から入れる
 
-1. M5Burner で OKAERI を探してダウンロードし、CoreS3 SE に書き込みます。**本体の設定（Wi-Fi やペアリング）は消えます**。ファイルがフラッシュの先頭からまるごと上書きするためです。
+1. M5Burner の [OKAERI のページ](https://burner.m5stack.com/RDG5P6)を開くか、アプリで OKAERI を探して、CoreS3 SE に書き込みます。**本体の設定（Wi-Fi やペアリング）は消えます**。ファイルがフラッシュの先頭からまるごと上書きするためです。
 2. [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) で、自分の SDK トークンを取得します（[規約](https://gadgets.muse.ai/sdk-terms)も読んでください）。
 3. シリアルターミナルで本体の USB シリアルを 115200 baud で開き、`>sdk_token=mgst_...` を一度だけ送ります。行末の改行は LF か CR+LF にしてください（CR だけでは受け付けません）。`@sdk_token ok` と返事が来て再起動します。
 4. Muse アプリで Developer mode をオンにしてから、Settings > Devices でガジェット（`MuseGadget-XXXXXX`）を追加します。本体に **Press button** と出たら、60 秒以内に電源ボタンを短く押してください。アプリで次に進めるようになります。
